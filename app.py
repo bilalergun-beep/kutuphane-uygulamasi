@@ -25,6 +25,7 @@ class Book(db.Model):
     publication_year = db.Column(db.String(20), default="")
     edition = db.Column(db.String(50), default="")
     language = db.Column(db.String(80), default="")
+    page_count = db.Column(db.String(20), default="")
     origin = db.Column(db.String(20), default="Yerli")
     shelf = db.Column(db.String(40), default="A1", index=True)
     added_at = db.Column(db.Date, default=date.today, nullable=False)
@@ -120,7 +121,7 @@ def new_book():
 def edit_book(book_id):
     b=Book.query.get_or_404(book_id)
     if request.method=="POST":
-        for field in ["title","author","isbn","publisher","publication_year","edition","language","origin","notes"]:
+        for field in ["title","author","isbn","publisher","publication_year","edition","language","page_count","origin","notes"]:
             setattr(b,field,request.form.get(field,"").strip())
         custom=request.form.get("custom_shelf","").strip()
         b.shelf=custom or request.form.get("shelf","A1").strip()
@@ -178,28 +179,97 @@ def loans():
 
 @app.route("/isbn/<isbn>")
 def isbn_lookup(isbn):
-    isbn="".join(ch for ch in isbn if ch.isdigit() or ch.upper()=="X")
-    data={}
+    """Birden fazla katalogdan ISBN bilgisi toplar; boş alanları doldurur."""
+    isbn = "".join(ch for ch in isbn if ch.isdigit() or ch.upper() == "X").upper()
+    if len(isbn) not in (10, 13):
+        return jsonify({"found": False, "isbn": isbn, "message": "ISBN 10 veya 13 karakter olmalıdır."}), 400
+
+    data = {"isbn": isbn}
+    sources = []
+    headers = {"User-Agent": "KutuphaneYonetimSistemi/1.0 (library metadata lookup)"}
+
+    # 1) Google Books: başlık, yazar, yayınevi, tarih, dil ve sayfa sayısı.
     try:
-        r=requests.get("https://www.googleapis.com/books/v1/volumes",params={"q":"isbn:"+isbn},timeout=8)
-        items=r.json().get("items",[])
-        if items:
-            v=items[0]["volumeInfo"]
-            data={"title":v.get("title",""),"author":", ".join(v.get("authors",[])),
-              "publisher":v.get("publisher",""),"publication_year":v.get("publishedDate","")[:4],
-              "language":v.get("language",""),"isbn":isbn}
+        r = requests.get(
+            "https://www.googleapis.com/books/v1/volumes",
+            params={"q": "isbn:" + isbn, "maxResults": 5},
+            headers=headers, timeout=10
+        )
+        r.raise_for_status()
+        items = r.json().get("items", [])
+        for item in items:
+            v = item.get("volumeInfo", {})
+            identifiers = v.get("industryIdentifiers", [])
+            ids = {x.get("identifier", "") for x in identifiers}
+            if ids and isbn not in ids:
+                continue
+            candidate = {
+                "title": v.get("title", ""),
+                "author": ", ".join(v.get("authors", [])),
+                "publisher": v.get("publisher", ""),
+                "publication_year": str(v.get("publishedDate", ""))[:4],
+                "language": v.get("language", ""),
+                "page_count": str(v.get("pageCount", "") or ""),
+            }
+            for key, value in candidate.items():
+                if value and not data.get(key):
+                    data[key] = value
+            if any(candidate.values()):
+                sources.append("Google Books")
+                break
     except Exception:
         pass
-    if not data.get("title"):
+
+    # 2) Open Library Books API: edition seviyesindeki yayınevi ve sayfa bilgisi.
+    try:
+        r = requests.get(
+            "https://openlibrary.org/api/books.json",
+            params={"bibkeys": "ISBN:" + isbn, "jscmd": "data", "format": "json"},
+            headers=headers, timeout=10
+        )
+        r.raise_for_status()
+        record = r.json().get("ISBN:" + isbn, {})
+        candidate = {
+            "title": record.get("title", ""),
+            "author": ", ".join(a.get("name", "") for a in record.get("authors", []) if a.get("name")),
+            "publisher": ", ".join(p.get("name", "") for p in record.get("publishers", []) if p.get("name")),
+            "publication_year": str(record.get("publish_date", ""))[-4:],
+            "page_count": str(record.get("number_of_pages", "") or ""),
+        }
+        found = False
+        for key, value in candidate.items():
+            if value and not data.get(key):
+                data[key] = value
+                found = True
+        if found:
+            sources.append("Open Library")
+    except Exception:
+        pass
+
+    # 3) ISBN'e doğrudan yönlenen Open Library edition uç noktası (ek yedek).
+    if not data.get("title") or not data.get("page_count") or not data.get("publisher"):
         try:
-            r=requests.get(f"https://openlibrary.org/isbn/{isbn}.json",timeout=8)
+            r = requests.get(f"https://openlibrary.org/isbn/{isbn}.json", headers=headers, timeout=10)
             if r.ok:
-                v=r.json()
-                data={"title":v.get("title",""),"isbn":isbn,"publication_year":str(v.get("publish_date",""))[-4:]}
+                v = r.json()
+                candidate = {
+                    "title": v.get("title", ""),
+                    "publisher": ", ".join(v.get("publishers", []) or []),
+                    "publication_year": str(v.get("publish_date", ""))[-4:],
+                    "page_count": str(v.get("number_of_pages", "") or ""),
+                }
+                found = False
+                for key, value in candidate.items():
+                    if value and not data.get(key):
+                        data[key] = value
+                        found = True
+                if found:
+                    sources.append("Open Library ISBN")
         except Exception:
             pass
-    if not data: return jsonify({"found":False,"isbn":isbn})
-    data["found"]=True
+
+    data["found"] = bool(data.get("title") or data.get("author") or data.get("publisher"))
+    data["sources"] = list(dict.fromkeys(sources))
     return jsonify(data)
 
 @app.route("/export")
@@ -212,8 +282,6 @@ def export_excel():
           b.added_at.isoformat(), "Ödünçte" if l else "Rafta", f"{l.rank} {l.full_name}" if l else "",l.pbik if l else ""])
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return send_file(out,as_attachment=True,download_name="kutuphane_kitap_listesi.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-# Şablonlarda kullanılan eski endpoint adını da destekle.
-app.add_url_rule("/export", endpoint="export", view_func=export_excel)
 
 @app.route("/export/loans")
 def export_loans():
@@ -261,6 +329,11 @@ def template_excel():
 
 with app.app_context():
     db.create_all()
+    # create_all mevcut tabloları değiştirmez; eski veritabanlarına alanı güvenle ekle.
+    from sqlalchemy import inspect, text
+    if "page_count" not in {col["name"] for col in inspect(db.engine).get_columns("book")}:
+        with db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE book ADD COLUMN page_count VARCHAR(20) DEFAULT ''"))
 
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)),debug=True)
