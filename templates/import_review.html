@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block content %}
+<div class="heading"><div><h1>Excel aktarım kontrolü</h1><p>Yalnızca seçili kütüphanenin kayıtları kontrol edildi. Diğer kütüphaneler bu işleme dahil edilmedi.</p></div></div>
+<form method="post" class="form-card" action="{{url_for('import_excel')}}">
+<input type="hidden" name="action" value="confirm"><input type="hidden" name="token" value="{{token}}">
+<p>Envanter No sütunu isteğe bağlıdır. Boş bırakılırsa seçili kütüphanedeki en küçük boş numara önerilir. Normal satırlar seçili gelir. ISBN uyuşmazlığı veya yinelenen kayıt bulunan satırlar, açıkça onaylanmadıkça eklenmez.</p>
+<div class="table-wrap"><table><thead><tr><th>Aktar</th><th>Excel satırı</th><th>Envanter No</th><th>ISBN</th><th>Kitap / yazar</th><th>Kontrol sonucu</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><input type="checkbox" name="include_{{loop.index0}}" value="1" {% if not r.mismatch and not r.duplicate and not r.inventory_conflict %}checked{% endif %}></td><td>{{r.row_num}}</td><td>{{r.inventory_no if r.inventory_no else 'Otomatik önerilecek'}}{% if r.inventory_conflict %}<small>Numara hatalı veya kullanımda</small>{% endif %}</td><td>{{r.isbn or '—'}}</td><td><strong>{{r.title}}</strong><small>{{r.author or 'Yazar belirtilmemiş'}}</small><small>Raf: {{r.shelf or 'Boş'}}</small></td><td>
+{% if r.mismatch %}<span class="pill danger">Bilgi uyuşmazlığı</span>{% for m in r.mismatch %}<small>{{m}}</small>{% endfor %}<small>Katalog: {{r.meta_title}} / {{r.meta_author}}</small>{% endif %}
+{% if r.duplicate %}<span class="pill warn">Bu kütüphanede aynı ISBN mevcut</span><small>Yeni fiziksel nüsha olarak kaydetmek için kutuyu işaretleyin.</small>{% endif %}
+{% if r.inventory_conflict %}<span class="pill danger">Envanter numarası çakışması</span><small>Bu satır kaydedilemez; Excel'deki numarayı düzeltin veya boş bırakıp otomatik numara verilmesini sağlayın.</small>{% endif %}
+{% if not r.mismatch and not r.duplicate and not r.inventory_conflict %}<span class="pill good">Kontrol edildi</span>{% endif %}
+</td></tr>{% else %}<tr><td colspan="6" class="empty">Aktarılabilecek kitap satırı bulunamadı.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="actions" style="margin-top:16px"><button class="btn" {% if not rows %}disabled{% endif %}>Seçilen kitapları kaydet</button><a class="btn secondary" href="{{url_for('import_excel')}}">Vazgeç</a></div>
+</form>{% endblock %}

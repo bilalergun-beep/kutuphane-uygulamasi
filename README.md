@@ -36,3 +36,11 @@ Uygulamadaki Ayarlar > Excel Şablonunu İndir bağlantısını kullanın. Sütu
 - The book form includes separate barcode scanning and OCR reading controls. OCR uses Tesseract.js from a CDN and requires an internet connection.
 - Existing databases are upgraded by adding the `page_count` column if it is missing; existing book and loan records are preserved.
 - Public catalog coverage varies by ISBN; missing values can still be entered manually.
+
+## Envanter numarası (güncel sürüm)
+- Her kitap, ait olduğu kütüphane içinde benzersiz bir pozitif envanter numarası taşır.
+- Kütüphaneler birbirinden bağımsız numaralandırılır; aynı numara farklı kütüphanelerde kullanılabilir.
+- Yeni kitap formu, seçili kütüphanedeki en küçük boş pozitif numarayı önerir; kullanıcı bu numarayı elle değiştirebilir.
+- Silinen kitapların boşalttığı en küçük numara yeniden önerilir.
+- Excel şablonunda “Envanter No” isteğe bağlıdır. Boşsa aktarım sırasında sıradaki uygun numara verilir; doluysa aynı kütüphanede çakışma kontrolü yapılır.
+- Eski kayıtlar ilk veritabanı açılışında, her kütüphane içinde mevcut kayıt sırasına göre numaralandırılır. Kitapların dahili veritabanı kimlikleri ve ödünç ilişkileri korunur.

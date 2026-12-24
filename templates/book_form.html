@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block content %}
 <h1>{{"Kitabı düzenle" if book else "Yeni kitap ekle"}}</h1>
-<form method="post" class="form-card">
+<form method="post" class="form-card"><input type="hidden" name="next" value="{{next_url}}">
   <div class="scanbox scanbox-tools">
     <div><b>ISBN ile kitap bilgilerini doldur</b><p>Barkodu okutabilir, barkod altındaki numarayı kameraya tanıtabilir veya elle yazabilirsin.</p></div>
     <div class="scan-actions">
@@ -12,6 +12,7 @@
   <div class="camera-actions hidden" id="cameraActions"><button type="button" class="btn" id="readNumberButton">Kameradaki numarayı tanı</button><button type="button" class="btn secondary" id="stopCameraButton">Kamerayı kapat</button></div>
   <p id="scanStatus" class="muted" aria-live="polite"></p>
   <div class="grid">
+    <label>Envanter numarası *<input name="inventory_no" type="number" min="1" step="1" required value="{{book.inventory_no if book else suggested_inventory_no}}"><small>Önerilen en küçük boş numaradır; istersen elle değiştirebilirsin. Bu kütüphanede benzersiz olmalıdır.</small></label>
     <label>ISBN<input id="isbn" name="isbn" inputmode="numeric" value="{{book.isbn if book else ''}}"><button type="button" class="small btn secondary" id="lookupButton">ISBN ile bilgileri getir</button></label>
     <label>Kitap adı *<input id="title" name="title" required value="{{book.title if book else ''}}"></label>
     <label>Yazar<input id="author" name="author" value="{{book.author if book else ''}}"></label>
@@ -21,11 +22,15 @@
     <label>Dil<input id="language" name="language" value="{{book.language if book else ''}}"></label>
     <label>Sayfa sayısı<input id="page_count" name="page_count" type="number" min="1" step="1" value="{{book.page_count if book else ''}}" placeholder="Örn. 512"></label>
     <label>Yerli / yabancı<select name="origin"><option {% if not book or book.origin=='Yerli' %}selected{% endif %}>Yerli</option><option {% if book and book.origin=='Yabancı' %}selected{% endif %}>Yabancı</option></select></label>
+    {% if manual_shelf %}
+    <label>Raf numarası<input name="shelf" value="{{book.shelf if book else ''}}" placeholder="Örn. A-01, 2. Raf, Depo-1"><small>Bu kütüphanenin raf numarasını elle girebilirsiniz.</small></label>
+    {% else %}
     <label>Raf seç<select name="shelf">{% for s in standard_shelves %}<option {% if book and book.shelf==s %}selected{% elif not book and s=='A1' %}selected{% endif %}>{{s}}</option>{% endfor %}</select></label>
     <label>Listede olmayan raf<input name="custom_shelf" placeholder="Örn. Depo-1"></label>
+    {% endif %}
     <label class="wide">Açıklama<textarea name="notes">{{book.notes if book else ''}}</textarea></label>
   </div>
-  <div class="actions"><button class="btn">Kaydet</button><a class="btn secondary" href="{{url_for('index')}}">Vazgeç</a></div>
+  <div class="actions"><button class="btn">Kaydet</button><a class="btn secondary" href="{{next_url}}">Vazgeç</a></div>
 </form>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 {% endblock %}
