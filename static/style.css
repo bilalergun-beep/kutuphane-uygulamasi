@@ -2,3 +2,16 @@
 
 /* ISBN kamera araçları */
 .scanbox-tools{align-items:flex-start;flex-wrap:wrap}.scan-actions{display:flex;gap:8px;flex-wrap:wrap}.camera-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.camera-actions.hidden{display:none}#scanStatus{min-height:18px;margin:8px 2px;font-size:12px}.scan-actions .btn{white-space:nowrap}@media(max-width:620px){.scanbox-tools{display:block}.scan-actions{margin-top:12px}.scan-actions .btn{flex:1;padding:10px 8px;font-size:12px}}
+
+/* Kitap envanteri özetleri ve işlem düğmeleri */
+.inventory-stats{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+.inventory-stats>div{display:flex;align-items:baseline;gap:8px}
+.inventory-stats>div b{font-size:22px}
+.inventory-stats>div span{font-weight:600}
+.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;white-space:nowrap}
+.actions form{display:inline-flex;margin:0}
+.actions .action-btn{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:6px 10px;border:0;border-radius:6px;text-decoration:none;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.actions .loan-btn,.actions .return-btn{background:#e7f0ff;color:#1554ad}
+.actions .edit-btn{background:#edf0f5;color:#34445c}
+.actions .delete-btn{background:#ffebeb;color:#b42318}
+.actions .delete-btn:disabled{opacity:.45;cursor:not-allowed}

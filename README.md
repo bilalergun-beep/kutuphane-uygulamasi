@@ -29,3 +29,10 @@ Uygulama henüz internette yayınlanmış değildir. Çok cihazlı kullanım iç
 
 ## Excel şablonu
 Uygulamadaki Ayarlar > Excel Şablonunu İndir bağlantısını kullanın. Sütunlar: Kitap Adı, Yazar, ISBN, Yayınevi, Basım Yılı, Baskı, Dil, Yerli/Yabancı, Raf. Her fiziksel nüsha ayrı kayıt ve ayrı envanter numarası alır; aynı ISBN tekrarlanabilir.
+
+
+### ISBN metadata update
+- ISBN lookup merges Google Books and Open Library metadata, including page count where available.
+- The book form includes separate barcode scanning and OCR reading controls. OCR uses Tesseract.js from a CDN and requires an internet connection.
+- Existing databases are upgraded by adding the `page_count` column if it is missing; existing book and loan records are preserved.
+- Public catalog coverage varies by ISBN; missing values can still be entered manually.

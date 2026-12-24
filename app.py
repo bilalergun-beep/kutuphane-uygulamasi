@@ -133,8 +133,9 @@ def delete_book(book_id):
     b=Book.query.get_or_404(book_id)
     if b.active_loan:
         flash("Ödünçteki kitap silinemez. Önce iade alın.","error")
+    elif b.loans:
+        flash("Ödünç geçmişi bulunan kitap silinemez; geçmiş kayıtların korunması için yalnızca hiç işlem görmemiş kitaplar silinebilir.","error")
     else:
-        Loan.query.filter_by(book_id=b.id).delete()
         db.session.delete(b); db.session.commit(); flash("Kitap silindi.","success")
     return redirect(url_for("index"))
 
@@ -283,6 +284,9 @@ def export_excel():
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return send_file(out,as_attachment=True,download_name="kutuphane_kitap_listesi.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
+# Eski şablon bağlantılarıyla uyumluluk: url_for('export') da çalışır.
+app.add_url_rule("/export", endpoint="export", view_func=export_excel)
+
 @app.route("/export/loans")
 def export_loans():
     wb=Workbook(); ws=wb.active; ws.title="Odunc-Iade"
@@ -302,28 +306,70 @@ def import_excel():
             flash("Lütfen .xlsx uzantılı Excel dosyası seçin.","error"); return redirect(url_for("import_excel"))
         try:
             ws=load_workbook(f,data_only=True).active
-            added=0
-            # Başlık satırı: Kitap Adı, Yazar, ISBN, Yayınevi, Basım Yılı, Baskı, Dil, Yerli/Yabancı, Raf
+            headers=[str(c or "").strip().casefold() for c in next(ws.iter_rows(min_row=1,max_row=1,values_only=True))]
+            required={"isbn","kitap adı","yazar"}
+            if not required.issubset(set(headers)):
+                flash("Excel başlıkları ISBN, Kitap Adı ve Yazar olmalıdır. Güncel şablonu indirin.","error")
+                return redirect(url_for("import_excel"))
+            positions={name:headers.index(name) for name in required}
+            added=0; looked_up=0; not_found=0
             for row in ws.iter_rows(min_row=2,values_only=True):
-                vals=list(row)+[""]*9
-                title=str(vals[0] or "").strip()
-                if not title: continue
-                b=Book(title=title,author=str(vals[1] or ""),isbn=str(vals[2] or ""),
-                  publisher=str(vals[3] or ""),publication_year=str(vals[4] or ""),
-                  edition=str(vals[5] or ""),language=str(vals[6] or ""),
-                  origin=str(vals[7] or "Yerli"),shelf=str(vals[8] or "A1"))
+                vals=list(row)
+                def cell(key):
+                    i=positions[key]
+                    return str(vals[i] or "").strip() if i < len(vals) else ""
+                isbn=cell("isbn"); title=cell("kitap adı"); author=cell("yazar")
+                if not any((isbn,title,author)): continue
+                meta={}
+                if isbn:
+                    # Import sırasında ISBN kataloglarından ek bibliyografik alanları tamamla.
+                    try:
+                        r=requests.get("https://www.googleapis.com/books/v1/volumes",params={"q":"isbn:"+isbn,"maxResults":5},timeout=6)
+                        if r.ok:
+                            for item in r.json().get("items",[]):
+                                v=item.get("volumeInfo",{})
+                                ids={x.get("identifier","") for x in v.get("industryIdentifiers",[])}
+                                if ids and isbn not in ids: continue
+                                meta={"title":v.get("title", ""),"author":", ".join(v.get("authors",[])),
+                                      "publisher":v.get("publisher", ""),"publication_year":str(v.get("publishedDate", ""))[:4],
+                                      "language":v.get("language", ""),"page_count":str(v.get("pageCount", "") or "")}
+                                break
+                    except Exception: pass
+                    if not meta.get("title") or not meta.get("publisher") or not meta.get("page_count"):
+                        try:
+                            r=requests.get("https://openlibrary.org/api/books.json",params={"bibkeys":"ISBN:"+isbn,"jscmd":"data","format":"json"},timeout=6)
+                            if r.ok:
+                                v=r.json().get("ISBN:"+isbn,{})
+                                fallback={"title":v.get("title", ""),"author":", ".join(a.get("name","") for a in v.get("authors",[]) if a.get("name")),
+                                  "publisher":", ".join(a.get("name","") for a in v.get("publishers",[]) if a.get("name")),
+                                  "publication_year":str(v.get("publish_date", ""))[-4:],"page_count":str(v.get("number_of_pages", "") or "")}
+                                for k,vv in fallback.items():
+                                    if vv and not meta.get(k): meta[k]=vv
+                        except Exception: pass
+                if meta: looked_up+=1
+                else: not_found+=1
+                final_title=title or meta.get("title", "")
+                if not final_title: continue
+                final_author=author or meta.get("author", "")
+                lang=meta.get("language", "")
+                b=Book(title=final_title,author=final_author,isbn=isbn,
+                  publisher=meta.get("publisher", ""),publication_year=meta.get("publication_year", ""),
+                  edition="",language=lang,page_count=meta.get("page_count", ""),
+                  origin=("Yerli" if lang.lower() in ("tr","tur") else "Yabancı" if lang else "Yerli"),shelf="A1")
                 db.session.add(b); added+=1
-            db.session.commit(); flash(f"{added} kitap içe aktarıldı. Envanter numaraları otomatik verildi.","success")
-        except Exception as e:
-            db.session.rollback(); flash("Dosya okunamadı. Şablon biçimini kontrol edin.","error")
+            db.session.commit()
+            flash(f"{added} kitap eklendi. {looked_up} kitapta ISBN bilgisi bulundu; {not_found} kitapta katalog bilgisi bulunamadı.","success")
+        except Exception:
+            db.session.rollback(); flash("Dosya okunamadı. ISBN, Kitap Adı ve Yazar sütunlarını kontrol edin.","error")
         return redirect(url_for("index"))
     return render_template("import.html")
 
 @app.route("/template")
 def template_excel():
     wb=Workbook(); ws=wb.active; ws.title="Kitaplar"
-    ws.append(["Kitap Adı","Yazar","ISBN","Yayınevi","Basım Yılı","Baskı","Dil","Yerli/Yabancı","Raf"])
-    ws.append(["Nutuk","Mustafa Kemal Atatürk","978...","Örnek Yayınevi","2020","1","Türkçe","Yerli","A1"])
+    ws.append(["ISBN","Kitap Adı","Yazar"])
+    ws.append(["9789751705274","Nutuk","Mustafa Kemal Atatürk"])
+    ws.column_dimensions["A"].width=20; ws.column_dimensions["B"].width=38; ws.column_dimensions["C"].width=30
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return send_file(out,as_attachment=True,download_name="kitap_ekleme_sablonu.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
