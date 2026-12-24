@@ -1,0 +1,10 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kütüphane Yönetim Sistemi</title><link rel="stylesheet" href="{{url_for('static',filename='style.css')}}"></head><body>
+<div class="shell"><aside class="sidebar"><div class="brand"><img src="{{url_for('static',filename='jandarma-logo.jpg')}}" alt="Jandarma"><div><b>KÜTÜPHANE</b><span>Yönetim Sistemi</span></div></div><nav>
+<a class="{% if request.endpoint=='index' %}active{% endif %}" href="{{url_for('index')}}">⌂ <span>Ana Sayfa</span></a>
+<a class="{% if request.endpoint in ['books','new_book','edit_book'] %}active{% endif %}" href="{{url_for('books')}}">▤ <span>Kitaplar</span></a>
+<a class="{% if request.endpoint in ['loans','new_loan'] %}active{% endif %}" href="{{url_for('loans')}}">⇄ <span>Ödünç İşlemleri</span></a>
+<a class="{% if request.endpoint=='personnel' %}active{% endif %}" href="{{url_for('personnel')}}">♙ <span>Personel Durumu</span></a>
+<a class="{% if request.endpoint=='reports' %}active{% endif %}" href="{{url_for('reports')}}">▥ <span>Raporlar</span></a>
+<a class="{% if request.endpoint in ['settings','import_excel'] %}active{% endif %}" href="{{url_for('settings')}}">⚙ <span>Ayarlar</span></a>
+</nav><div class="sidebar-foot">Daha fazla kitap,<br>daha güçlü bilgi.</div></aside>
+<div class="main-area"><header class="topbar"><div><strong>SAFRANBOLU JANDARMA KOMANDO EĞİTİM MERKEZ KOMUTANLIĞI</strong><span>ÖĞRETİM BAŞKANLIĞI · KÜTÜPHANESİ</span></div><div class="profile">● <span>Yönetici</span></div></header><main>{% with messages=get_flashed_messages(with_categories=true) %}{% for cat,msg in messages %}<div class="flash {{cat}}">{{msg}}</div>{% endfor %}{% endwith %}{% block content %}{% endblock %}</main><footer>Kütüphane Yönetim Sistemi · Kurumsal kullanım öncesi kullanıcı yetkileri ve yedekleme etkinleştirilmelidir.</footer></div></div><script src="{{url_for('static',filename='app.js')}}"></script></body></html>
