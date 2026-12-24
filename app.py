@@ -212,6 +212,8 @@ def export_excel():
           b.added_at.isoformat(), "Ödünçte" if l else "Rafta", f"{l.rank} {l.full_name}" if l else "",l.pbik if l else ""])
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return send_file(out,as_attachment=True,download_name="kutuphane_kitap_listesi.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+# Şablonlarda kullanılan eski endpoint adını da destekle.
+app.add_url_rule("/export", endpoint="export", view_func=export_excel)
 
 @app.route("/export/loans")
 def export_loans():
