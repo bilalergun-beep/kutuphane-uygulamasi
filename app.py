@@ -395,6 +395,14 @@ def clean_book_description(value):
 
 google_retry_after = 0
 
+def google_books_params(isbn):
+    params = {"q": "isbn:" + isbn, "maxResults": 5}
+    key = os.environ.get("GOOGLE_BOOKS_API_KEY", "").strip()
+    if key:
+        params["key"] = key
+    return params
+
+
 def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     from concurrent.futures import ThreadPoolExecutor
     isbn = metadata.isbn_norm(isbn)
@@ -420,7 +428,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
             if time.monotonic() < google_retry_after: raise ValueError("Geçici sorgu sınırı; daha sonra tekrar denenebilir.")
             r = requests.get(
                 "https://www.googleapis.com/books/v1/volumes",
-                params={"q": "isbn:" + isbn, "maxResults": 5},
+                params=google_books_params(isbn),
                 headers=headers, timeout=(2,3)
             )
             if r.status_code == 429:
@@ -452,7 +460,15 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
                     sources.append("Google Books")
                     break
         except Exception as exc:
-            report["Google Books" if "Google Books" not in report else "Open Library"] = str(exc)[:250]
+            if isinstance(exc, requests.HTTPError):
+                status = exc.response.status_code if exc.response is not None else None
+                report["Google Books"] = f"HTTP {status}: Google Books erişim hatası." if status else "Google Books erişim hatası."
+            elif isinstance(exc, requests.RequestException):
+                report["Google Books"] = "Google Books bağlantı hatası."
+            elif isinstance(exc, ValueError) and str(exc).startswith("Geçici sorgu sınırı"):
+                report["Google Books"] = str(exc)
+            else:
+                report["Google Books"] = "Google Books yanıtı işlenemedi."
 
         report.setdefault("Google Books", "Bulundu" if "Google Books" in sources else "Sonuç yok")
         return data, report
@@ -647,7 +663,7 @@ def import_excel():
                 meta = {}
                 if isbn:
                     try:
-                        r = requests.get("https://www.googleapis.com/books/v1/volumes", params={"q":"isbn:"+isbn,"maxResults":5}, timeout=6)
+                        r = requests.get("https://www.googleapis.com/books/v1/volumes", params=google_books_params(isbn), timeout=6)
                         if r.ok:
                             for item in r.json().get("items", []):
                                 v = item.get("volumeInfo", {})
