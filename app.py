@@ -11,7 +11,6 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import Workbook, load_workbook
 import requests
 import metadata
-import catalog_sources
 from functools import lru_cache
 
 app = Flask(__name__)
@@ -420,7 +419,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         if added: sources.append(name)
     if source in ("all","kitapyurdu") or direct_url:
         merge(metadata.retail(metadata.SITES[0],isbn,title,author,report,direct_url=direct_url),"Kitapyurdu")
-    def google():
+    def google(search_title="", search_author="", fallback=False):
         global google_retry_after
         data={}; sources=[]; report={}; headers={"User-Agent":"KutuphaneMetadata/1.0"}
         # 1) Google Books: başlık, yazar, yayınevi, tarih, dil ve sayfa sayısı.
@@ -429,7 +428,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
             if time.monotonic() < google_retry_after: raise ValueError("Geçici sorgu sınırı; daha sonra tekrar denenebilir.")
             r = requests.get(
                 "https://www.googleapis.com/books/v1/volumes",
-                params=google_books_params(isbn),
+                params=({**google_books_params(isbn), "q": f'intitle:"{search_title}" inauthor:"{search_author}"'} if fallback else google_books_params(isbn)),
                 headers=headers, timeout=(2,3)
             )
             if r.status_code == 429:
@@ -441,7 +440,10 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
                 v = item.get("volumeInfo", {})
                 identifiers = v.get("industryIdentifiers", [])
                 ids = {x.get("identifier", "") for x in identifiers}
-                if isbn not in ids:
+                if fallback:
+                    if metadata.norm(v.get("title", "")) != metadata.norm(search_title) or metadata.norm(", ".join(v.get("authors", []))) != metadata.norm(search_author):
+                        continue
+                elif isbn not in ids:
                     continue
                 candidate = {
                     "notes": clean_book_description(v.get("description")),
@@ -459,7 +461,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
                         data[key] = value
                 if any(candidate.values()):
                     sources.append("Google Books")
-                    break
+                    if all(data.get(k) for k in ("notes", "genre")): break
         except Exception as exc:
             if isinstance(exc, requests.HTTPError):
                 status = exc.response.status_code if exc.response is not None else None
@@ -517,19 +519,28 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     jobs=[]
     if isbn and source in ("fast","all","google"): jobs.append(("Google Books",google))
     if isbn and source in ("fast","all","openlibrary"): jobs.append(("Open Library",openlibrary))
-    if isbn and source in ("all","koha"): jobs.append(("Halk Kütüphaneleri (KOHA)",lambda: catalog_sources.lookup(isbn,"koha")))
-    if isbn and source in ("all","odtu"): jobs.append(("ODTÜ Kütüphanesi",lambda: catalog_sources.lookup(isbn,"odtu")))
     if jobs:
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures=[(name,pool.submit(fn)) for name,fn in jobs]
             for name,f in futures:
                 candidate,diagnostic=f.result(); merge(candidate,name); report.update(diagnostic)
+    t=data.get("title") or title; a=data.get("author") or author
+    if source in ("fast","all","google") and t and a and not all(data.get(k) for k in ("notes","genre")) and not report.get("Google Books", "").startswith("Geçici"):
+        candidate, diagnostic=google(t,a,True)
+        # Different editions: only work-level fields, never cover/pages/publisher.
+        merge({k:v for k,v in candidate.items() if k in ("notes","genre") or (not isbn and k in ("title","author"))},"Google Books")
+        report["Google Books (ad/yazar)"]=diagnostic.get("Google Books","Sonuç yok")
+    if source in ("all","wikidata") and not data.get("origin") and t and a:
+        import wikidata_source
+        origin, status=wikidata_source.lookup(t,a)
+        if origin: merge({"origin":origin},"Wikidata")
+        report["Wikidata"]=status
     if source in ("all","kitapyurdu") and not direct_url and not any(x in report.get("Kitapyurdu", "") for x in ("Erişim kısıtlı", "robots.txt erişime izin vermiyor")) and not all(data.get(k) for k in ("notes","genre")):
         t=data.get("title") or title; a=data.get("author") or author
         if isbn and t and a:
             retry={}; merge(metadata.retail(metadata.SITES[0],isbn,t,a,retry,search_text=t+' '+a),"Kitapyurdu")
             report["Kitapyurdu (ad/yazar)"]=retry.get("Kitapyurdu", "Sonuç yok")
-    data.update(found=bool(data.get("title") or data.get("author") or data.get("notes")),sources=list(dict.fromkeys(sources)),diagnostics=report)
+    data.update(found=bool(data.get("title") or data.get("author") or data.get("notes") or data.get("origin") or data.get("genre")),sources=list(dict.fromkeys(sources)),diagnostics=report)
     return data
 
 @app.route("/isbn/<isbn>")
@@ -552,7 +563,7 @@ def metadata_bulk():
     payload=request.get_json() or {}
     if payload.get("library_id") != lid: abort(409)
     mode=payload.get("mode","missing"); source=payload.get("source","all")
-    if mode not in ("missing","selected","all") or source not in ("all","kitapyurdu","google","openlibrary","koha","odtu"): abort(400)
+    if mode not in ("missing","selected","all") or source not in ("all","kitapyurdu","google","openlibrary","wikidata"): abort(400)
     keys=("notes","genre","cover_url","publisher","publication_year","page_count","origin")
     def empty(b,k): return not str(getattr(b,k) or "").strip() or (k=="origin" and b.origin=="Belirtilmemiş")
     if payload.get("list"):
@@ -566,6 +577,7 @@ def metadata_bulk():
         if (empty(b,k) or payload.get("overwrite") is True or k=="origin" or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
             value=data[k]
             if k=="origin" and value not in ("Yerli","Yabancı"): continue
+            if k=="origin" and "Wikidata" in data.get("sources",[]) and not empty(b,k) and payload.get("overwrite") is not True: continue
             if k=="page_count":
                 try: value=int(value)
                 except (ValueError,TypeError): continue
