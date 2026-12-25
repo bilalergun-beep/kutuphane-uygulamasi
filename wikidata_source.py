@@ -14,13 +14,13 @@ def ids(e,p):
 def names(e):
     return {norm(v.get('value','')) for v in e.get('labels',{}).values()} | {norm(v.get('value','')) for group in e.get('aliases',{}).values() for v in group} | {norm(v.get('text','')) for p in ('P1476','P1680') for v in values(e,p) if isinstance(v,dict)}
 
-def lookup(title,author,isbn=''):
+def lookup(title,author,isbn='', alternate_titles=()):
     deadline=time.monotonic()+15
     stage='başlangıç'; calls=0
     def get(**params):
         nonlocal calls
         remaining=deadline-time.monotonic()
-        if remaining<=0 or calls>=9: raise requests.Timeout()
+        if remaining<=0 or calls>=12: raise requests.Timeout()
         calls+=1
         r=requests.get(API,params={'format':'json','maxlag':5,**params},headers=HEADERS,timeout=(min(2,remaining),min(3,remaining)))
         r.raise_for_status(); data=r.json()
@@ -33,6 +33,8 @@ def lookup(title,author,isbn=''):
         return {x['id'] for x in get(action='wbsearchentities',search=query,language=lang,limit=8).get('search',[]) if x.get('id')}
     try:
         keys=set(); exact=set(); isbn=isbn_norm(isbn)
+        titles=list(dict.fromkeys(x.strip() for x in (title,*alternate_titles) if isinstance(x,str) and x.strip()))[:3]
+        title_norms={norm(x) for x in titles}
         if len(isbn) in (10,13):
             stage='ISBN arama'
             prop='P212' if len(isbn)==13 else 'P957'
@@ -40,22 +42,23 @@ def lookup(title,author,isbn=''):
             result=get(action='query',list='search',srsearch=f'haswbstatement:{prop}={isbn}',srnamespace=0,srlimit=8)
             keys.update(x['title'] for x in result.get('query',{}).get('search',[]) if re.fullmatch(r'Q\d+',x.get('title','')))
         stage='eser adı arama'
-        if title:
-            keys.update(search(title))
-            if not keys: keys.update(search(title,'en'))
-            if not keys and author:
-                stage='eser ve yazar arama'
-                result=get(action='query',list='search',srsearch=title+' '+author,srnamespace=0,srlimit=8)
-                keys.update(x['title'] for x in result.get('query',{}).get('search',[]) if re.fullmatch(r'Q\d+',x.get('title','')))
+        for name in titles:
+            keys.update(search(name,'tr' if name==title else 'en'))
+        if not keys and title:
+            keys.update(search(title,'en'))
+        if not keys and author:
+            stage='eser ve yazar arama'
+            result=get(action='query',list='search',srsearch=title+' '+author,srnamespace=0,srlimit=8)
+            keys.update(x['title'] for x in result.get('query',{}).get('search',[]) if re.fullmatch(r'Q\d+',x.get('title','')))
         stage='eser kayıtları'
         records=entities(keys)
         for q,e in records.items():
             if isbn and any(isbn_norm(v)==isbn for p in ('P212','P957') for v in values(e,p) if isinstance(v,str)): exact.add(q)
-        linked=set().union(*(ids(e,'P629') for q,e in records.items() if q in exact or norm(title) in names(e))) if records else set()
+        linked=set().union(*(ids(e,'P629') for q,e in records.items() if q in exact or bool(title_norms & names(e)))) if records else set()
         if linked:
             stage='özgün eser kayıtları'; records.update(entities(linked))
-        candidates=[e for q,e in records.items() if (q in exact or q in linked or norm(title) in names(e)) and not ids(e,'P629') and 'Q3331189' not in ids(e,'P31') and ids(e,'P31') & WORK_TYPES and ids(e,'P50')]
-        if not candidates: return '', f'Doğrulanabilir eser yok ({len(keys)} aday)'
+        candidates=[e for q,e in records.items() if (q in exact or q in linked or bool(title_norms & names(e))) and not ids(e,'P629') and 'Q3331189' not in ids(e,'P31') and ids(e,'P31') & WORK_TYPES and ids(e,'P50')]
+        if not candidates: return '', f'Doğrulanabilir eser yok ({len(keys)} aday; {len(titles)} eser adı)'
         stage='yazar doğrulama'
         people=entities(set().union(*(ids(e,'P50') for e in candidates)))
         matches=[e for e in candidates if norm(author) and ((len(ids(e,'P50'))==1 and any(norm(author) in names(people.get(q,{})) for q in ids(e,'P50'))) or any(norm(author)==norm(', '.join(order)) for order in _author_orders(e,people)))]
@@ -80,3 +83,24 @@ def _author_orders(e,people):
     if not 1<len(authors)<=3: return []
     labels=[people.get(q,{}).get('labels',{}).get('tr',people.get(q,{}).get('labels',{}).get('en',{})).get('value','') for q in authors]
     return permutations(labels) if all(labels) else []
+
+
+def catalog_titles(isbn, author):
+    """Use ISBN-matched Open Library work titles only, never arbitrary search hits."""
+    isbn=isbn_norm(isbn)
+    if len(isbn) not in (10,13) or not norm(author): return [], 'ISBN/yazar eksik'
+    try:
+        r=requests.get('https://openlibrary.org/search.json',params={'q':'isbn:'+isbn,'fields':'key,title,author_name,isbn','limit':5},headers=HEADERS,timeout=(2,3))
+        r.raise_for_status()
+        titles=[]
+        for doc in r.json().get('docs',[]):
+            if isbn not in {isbn_norm(x) for x in doc.get('isbn',[])}: continue
+            authors=doc.get('author_name',[])
+            if norm(', '.join(authors))!=norm(author): continue
+            name=doc.get('title','')
+            if isinstance(name,str) and name.strip(): titles.append(name.strip())
+        return list(dict.fromkeys(titles))[:2], 'ISBN/yazar doğrulandı' if titles else 'Doğrulanmış alternatif ad yok'
+    except requests.RequestException as exc:
+        return [], 'Open Library alternatif ad bağlantı hatası'
+    except (ValueError,TypeError,AttributeError):
+        return [], 'Open Library alternatif ad veri hatası'
