@@ -19,7 +19,7 @@
     <label>Basım yılı<input id="publication_year" name="publication_year" value="{{book.publication_year if book else ''}}"></label>
     <label>Sayfa sayısı<input id="page_count" name="page_count" type="number" min="1" step="1" value="{{book.page_count if book else ''}}" placeholder="Örn. 512"></label>
     <label>Yerli / yabancı<select name="origin" id="origin">{% for o in ['Belirtilmemiş','Yerli','Yabancı'] %}<option {% if o==(book.origin or 'Belirtilmemiş' if book else 'Belirtilmemiş') %}selected{% endif %}>{{o}}</option>{% endfor %}</select></label>
-    <div><label for="shelf">Raf numarası</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="shelf" name="shelf" maxlength="40" value="{{book.shelf or '' if book else ''}}" placeholder="{{ 'Seçin, yazın veya boş bırakın' if shelves else 'Yazın veya boş bırakın' }}">{% if shelves %}<select aria-label="Mevcut raflar" id="shelf-picker" onchange="document.getElementById('shelf').value=this.value;this.selectedIndex=0"><option value="">Mevcut rafı seç</option>{% for s in shelves %}<option value="{{s}}">{{s}}</option>{% endfor %}<option value="">Rafı boş bırak</option></select>{% endif %}</div></div>
+    <div><label for="shelf">Raf numarası</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="shelf" name="shelf" maxlength="40" value="{{book.shelf or '' if book else ''}}" placeholder="{{ 'Seçin, yazın veya boş bırakın' if shelves else 'Yazın veya boş bırakın' }}">{% if shelves %}<select aria-label="Mevcut raflar" id="shelf-picker" ><option value="" disabled>Mevcut rafı seç</option>{% for s in shelves %}<option value="{{s}}" {% if book and (book.shelf or '')|trim|lower == s|lower %}selected{% endif %}>{{s}}</option>{% endfor %}<option value="__clear__">Rafı boş bırak</option></select>{% endif %}</div></div>
     <label>Kapak resmi bağlantısı<input id="cover_url" name="cover_url" type="url" value="{{book.cover_url or '' if book else ''}}" placeholder="https://..."><img id="cover-preview" {% if book and book.cover_url %}src="{{book.cover_url}}"{% else %}hidden{% endif %} alt="Kitap kapağı" style="max-width:120px;max-height:180px;object-fit:contain" onerror="this.hidden=true"></label><label>Kategori<input id="genre" name="genre" list="category-options" maxlength="250" value="{{book.genre or '' if book else ''}}"><datalist id="category-options"><option value="Edebiyat"><option value="Tarih"><option value="Askerî"><option value="Araştırma – İnceleme"><option value="Bilim – Teknoloji"><option value="Psikoloji"><option value="Kişisel Gelişim"><option value="Çocuk – Gençlik"><option value="Biyografi – Anı"><option value="Felsefe"><option value="Din"><option value="Diğer"></datalist></label>
     <label>Temin şekli<select name="acquisition" id="acquisition" onchange="document.getElementById('donor-field').hidden=this.value!=='Bağış'">{% for a in acquisitions %}<option {% if a==(book.acquisition or 'Belirtilmemiş' if book else 'Belirtilmemiş') %}selected{% endif %}>{{a}}</option>{% endfor %}</select></label>
     <label id="donor-field" {% if not book or book.acquisition!='Bağış' %}hidden{% endif %}>Bağışlayan<input name="donor" maxlength="250" value="{{book.donor or '' if book else ''}}"></label>
@@ -28,4 +28,22 @@
   </div>
   <div class="actions"><button class="btn">Kaydet</button><a class="btn secondary" href="{{next_url}}">Vazgeç</a></div>
 </form>
+<script>
+(() => {
+  const input = document.getElementById('shelf');
+  const picker = document.getElementById('shelf-picker');
+  if (!input || !picker) return;
+  function sync() {
+    const value = input.value.trim().toLowerCase();
+    const match = Array.from(picker.options).find(o => o.value && o.value !== '__clear__' && o.value.toLowerCase() === value);
+    picker.value = match ? match.value : '';
+  }
+  picker.addEventListener('change', () => {
+    input.value = picker.value === '__clear__' ? '' : picker.value;
+    sync();
+  });
+  input.addEventListener('input', sync);
+  sync();
+})();
+</script>
 {% endblock %}

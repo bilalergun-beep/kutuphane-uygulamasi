@@ -11,6 +11,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import Workbook, load_workbook
 import requests
 import metadata
+import catalog_sources
 from functools import lru_cache
 
 app = Flask(__name__)
@@ -516,12 +517,14 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     jobs=[]
     if isbn and source in ("fast","all","google"): jobs.append(("Google Books",google))
     if isbn and source in ("fast","all","openlibrary"): jobs.append(("Open Library",openlibrary))
+    if isbn and source in ("all","koha"): jobs.append(("Halk Kütüphaneleri (KOHA)",lambda: catalog_sources.lookup(isbn,"koha")))
+    if isbn and source in ("all","odtu"): jobs.append(("ODTÜ Kütüphanesi",lambda: catalog_sources.lookup(isbn,"odtu")))
     if jobs:
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures=[(name,pool.submit(fn)) for name,fn in jobs]
             for name,f in futures:
                 candidate,diagnostic=f.result(); merge(candidate,name); report.update(diagnostic)
-    if source in ("all","kitapyurdu") and not direct_url and not all(data.get(k) for k in ("notes","genre")):
+    if source in ("all","kitapyurdu") and not direct_url and not any(x in report.get("Kitapyurdu", "") for x in ("Erişim kısıtlı", "robots.txt erişime izin vermiyor")) and not all(data.get(k) for k in ("notes","genre")):
         t=data.get("title") or title; a=data.get("author") or author
         if isbn and t and a:
             retry={}; merge(metadata.retail(metadata.SITES[0],isbn,t,a,retry,search_text=t+' '+a),"Kitapyurdu")
@@ -549,7 +552,7 @@ def metadata_bulk():
     payload=request.get_json() or {}
     if payload.get("library_id") != lid: abort(409)
     mode=payload.get("mode","missing"); source=payload.get("source","all")
-    if mode not in ("missing","selected","all") or source not in ("all","kitapyurdu","google","openlibrary"): abort(400)
+    if mode not in ("missing","selected","all") or source not in ("all","kitapyurdu","google","openlibrary","koha","odtu"): abort(400)
     keys=("notes","genre","cover_url","publisher","publication_year","page_count","origin")
     def empty(b,k): return not str(getattr(b,k) or "").strip() or (k=="origin" and b.origin=="Belirtilmemiş")
     if payload.get("list"):

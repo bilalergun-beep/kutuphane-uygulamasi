@@ -10,8 +10,24 @@ SITES=[('Kitapyurdu','https://www.kitapyurdu.com/index.php?route=product/search&
 def norm(s):
     return ''.join(c for c in unicodedata.normalize('NFKD',str(s).casefold().replace('ı','i')) if c.isalnum())
 def isbn_norm(s): return re.sub('[^0-9X]','',str(s).upper())
-@lru_cache(maxsize=16)
+class CatalogAccessError(ValueError):
+    pass
+
+_robots_blocked_until = {}
+
 def robots(origin):
+    if time.monotonic() < _robots_blocked_until.get(origin, 0):
+        raise CatalogAccessError('Erişim kısıtlı (robots.txt); geçici olarak atlandı.')
+    try:
+        return _robots_rules(origin)
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code in (401, 403, 429):
+            _robots_blocked_until[origin] = time.monotonic() + 300
+            raise CatalogAccessError(f'Erişim kısıtlı (robots.txt HTTP {exc.response.status_code}); 5 dakika sonra tekrar denenebilir.') from exc
+        raise
+
+@lru_cache(maxsize=16)
+def _robots_rules(origin):
     r=requests.get(origin+'/robots.txt',headers={'User-Agent':AGENT},timeout=5)
     if r.status_code==404: return None
     r.raise_for_status(); p=RobotFileParser(); p.parse(r.text.splitlines()); return p
@@ -21,7 +37,7 @@ def page(url,host):
         p=urlparse(url)
         if p.scheme!='https' or p.hostname!=host: return None
         rules=robots('https://'+host)
-        if rules and not rules.can_fetch(AGENT,url): raise ValueError("robots.txt erişime izin vermiyor")
+        if rules and not rules.can_fetch(AGENT,url): raise CatalogAccessError("robots.txt erişime izin vermiyor")
         time.sleep(max(1, rules.crawl_delay(AGENT) or 0) if rules else 1)
         r=requests.get(url,headers={'User-Agent':AGENT},timeout=6,allow_redirects=False)
         if r.is_redirect: url=urljoin(url,r.headers['Location']); continue
@@ -165,6 +181,8 @@ def retail(site,isbn,title='',author='',report=None,search_text="",direct_url=""
         attempted=set(); errors=[]; counts=0
         for term in terms:
             try: soup=page(base+quote(term),host)
+            except CatalogAccessError:
+                raise
             except (requests.RequestException,ValueError) as exc:
                 errors.append(str(exc)); continue
             if not soup: continue
@@ -175,6 +193,8 @@ def retail(site,isbn,title='',author='',report=None,search_text="",direct_url=""
             for u in links[:8]:
                 attempted.add(u); counts+=1
                 try: detail=page(u,host)
+                except CatalogAccessError:
+                    raise
                 except (requests.RequestException,ValueError) as exc:
                     errors.append(str(exc)); continue
                 result=parse(detail,isbn,title,author)
