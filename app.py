@@ -532,7 +532,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         report["Google Books (ad/yazar)"]=diagnostic.get("Google Books","Sonuç yok")
     if source in ("all","wikidata") and not data.get("origin") and t and a:
         import wikidata_source
-        alternate_titles, title_status=wikidata_source.catalog_titles(isbn,a)
+        alternate_titles, title_status=wikidata_source.catalog_titles(isbn,a,t)
         origin, status=wikidata_source.lookup(t,a,isbn,alternate_titles)
         report["Wikidata (alternatif ad)"]=title_status
         if origin: merge({"origin":origin},"Wikidata")
