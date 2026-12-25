@@ -1,4 +1,5 @@
 import os, io, json, unicodedata, uuid
+import re, html
 from urllib.parse import urlparse
 from datetime import date, datetime, timedelta
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session, abort, has_request_context
@@ -9,6 +10,8 @@ from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import Workbook, load_workbook
 import requests
+import metadata
+from functools import lru_cache
 
 app = Flask(__name__)
 secret_key = os.environ.get("SECRET_KEY")
@@ -47,9 +50,13 @@ class Book(db.Model):
     edition = db.Column(db.String(50), default="")
     language = db.Column(db.String(80), default="")
     page_count = db.Column(db.String(20), default="")
-    origin = db.Column(db.String(20), default="Yerli")
+    origin = db.Column(db.String(20), default="Belirtilmemiş")
     shelf = db.Column(db.String(40), default="A1", index=True)
     added_at = db.Column(db.Date, default=date.today, nullable=False)
+    genre = db.Column(db.String(250), default="")
+    acquisition = db.Column(db.String(30), default="Belirtilmemiş")
+    cover_url = db.Column(db.String(1000), default="")
+    donor = db.Column(db.String(250), default="")
     notes = db.Column(db.Text, default="")
     loans = db.relationship("Loan", backref="book", lazy=True, order_by="Loan.loan_date.desc()")
     __table_args__ = (UniqueConstraint("library_id", "inventory_no", name="uq_book_library_inventory"),)
@@ -160,9 +167,17 @@ def _scope_library(execute_state):
 def access_control():
     endpoint=request.endpoint or ""
     open_endpoints={"login", "static", "viewer_catalog"}
+    if session.get("user_id"):
+        user=db.session.get(User,session["user_id"])
+        if not user or not user.active:
+            session.clear(); return redirect(url_for("login"))
+        session["role"]=user.role
+        ids=[x.id for x in Library.query.all()] if user.role=="main_admin" else [x.library_id for x in UserLibrary.query.filter_by(user_id=user.id).all()]
+        session["library_ids"]=ids
+        if session.get("library_id") not in ids: session["library_id"]=ids[0] if ids else None
     if endpoint in open_endpoints or endpoint.startswith("static"): return
     if not session.get("user_id") and session.get("role") != "viewer": return redirect(url_for("login"))
-    if session.get("role") == "viewer" and endpoint not in {"viewer_catalog", "logout"}: return redirect(url_for("viewer_catalog"))
+    if session.get("role") == "viewer" and endpoint not in {"viewer_catalog", "book_detail", "logout"}: return redirect(url_for("viewer_catalog"))
 
 @app.context_processor
 def inject_globals():
@@ -184,20 +199,57 @@ def index():
         people[loan.rank+"|"+loan.full_name]={"rank":loan.rank,"name":loan.full_name,"count":people.get(loan.rank+"|"+loan.full_name,{}).get("count",0)+1}
     return render_template("dashboard.html",total=total,loaned=len(active),on_shelf=total-len(active),people_count=len(people),recent=recent,active=active[:6],overdue=len(overdue))
 
+ACQUISITIONS = ("Bağış", "Satın alma", "Devir", "Diğer", "Belirtilmemiş")
+def standard_shelves_for(library_id):
+    library = db.session.get(Library, library_id) if library_id else None
+    return STANDARD_SHELVES if library and library.name in (LIBRARY_NAMES[0], OLD_LIBRARY_NAMES[0]) else []
+
+def filter_options(rows, library_id=None):
+    shelves = {value.casefold(): value for value in standard_shelves_for(library_id)}
+    genres = {}
+    for b in rows:
+        for value, target in ((b.shelf, shelves), (b.genre, genres)):
+            value = (value or "").strip()
+            if value: target.setdefault(value.casefold(), value)
+    return sorted(shelves.values(), key=str.casefold), sorted(genres.values(), key=str.casefold)
+
+def catalog_filters(rows, library_id=None):
+    shelf = request.args.get("shelf", "")
+    genre = request.args.get("genre", "")
+    shelves, genres = filter_options(rows, library_id)
+    def match(value, selected):
+        value = (value or "").strip()
+        return not selected or (not value if selected == "__blank__" else value.casefold() == selected.casefold())
+    return [b for b in rows if match(b.shelf, shelf) and match(b.genre, genre)], dict(shelf=shelf, genre=genre, shelves=shelves, genres=genres)
+
+def save_metadata(b):
+    cover = request.form.get("cover_url", "").strip()[:1000]
+    b.cover_url = cover if cover.startswith("https://") else ""
+    b.genre = request.form.get("genre", "").strip()[:250]
+    b.acquisition = request.form.get("acquisition", "Belirtilmemiş")
+    if b.acquisition not in ACQUISITIONS: b.acquisition = "Belirtilmemiş"
+    b.donor = request.form.get("donor", "").strip()[:250] if b.acquisition == "Bağış" else ""
+
+@app.route("/book/<int:book_id>/detail")
+def book_detail(book_id):
+    if current_role() not in ("viewer", "manager", "main_admin"): abort(403)
+    if current_role() != "viewer" and current_library_id() not in session.get("library_ids", []): abort(403)
+    b = Book.query.get_or_404(book_id)
+    return render_template("book_detail.html", b=b)
+
 @app.route("/books")
 @require_admin
 def books():
     q=request.args.get("q","").strip(); shelf=request.args.get("shelf",""); origin=request.args.get("origin",""); status=request.args.get("status","")
     query=Book.query
-    if shelf: query=query.filter(Book.shelf==shelf)
-    if origin: query=query.filter(Book.origin==origin)
-    result=query.order_by(Book.id.asc()).all()
+    result, filters=catalog_filters(query.order_by(Book.id.asc()).all(), current_library_id())
+    if origin: result=[b for b in result if b.origin==origin]
     if q:
         result=[b for b in result if matches_search(q, b.title, b.author, b.isbn, b.inventory_no)]
     if status=="loaned": result=[b for b in result if b.active_loan]
     elif status=="shelf": result=[b for b in result if not b.active_loan]
     total=Book.query.count(); loaned=sum(1 for b in Book.query.all() if b.active_loan)
-    return render_template("index.html",books=result,total=total,loaned=loaned,q=q,shelf=shelf,origin=origin,status=status,next_url=request.full_path)
+    return render_template("index.html",books=result,total=total,loaned=loaned,q=q,origin=origin,status=status,next_url=request.full_path,**filters)
 
 @app.route("/personnel")
 @require_admin
@@ -207,7 +259,7 @@ def personnel():
     for loan in Loan.query.order_by(Loan.loan_date.desc()).all():
         key=loan.rank+"|"+loan.full_name
         if q and q.lower() not in (loan.rank+" "+loan.full_name).lower(): continue
-        if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date}
+        if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date,"id":loan.id}
         rows[key]["history"]+=1
         if loan.return_date is None: rows[key]["active"].append(loan)
     return render_template("personnel.html",people=sorted(rows.values(),key=lambda x:x["name"]),q=q)
@@ -240,15 +292,14 @@ def new_book():
             flash("Bu envanter numarası bu kütüphanede zaten kullanılıyor veya geçersiz.","error"); return redirect(url_for("new_book"))
         b=Book(library_id=current_library_id(),inventory_no=inventory_no,title=title,author=request.form.get("author","").strip(),isbn=request.form.get("isbn","").strip(),
           publisher=request.form.get("publisher","").strip(),publication_year=request.form.get("publication_year","").strip(),
-          edition=request.form.get("edition","").strip(),language=request.form.get("language","").strip(),
-          origin=request.form.get("origin","Yerli"),shelf=request.form.get("shelf","").strip(),
+          page_count=request.form.get("page_count","").strip(),
+          origin=request.form.get("origin","Belirtilmemiş"),shelf=request.form.get("shelf","").strip(),
           notes=request.form.get("notes","").strip())
-        custom=request.form.get("custom_shelf","").strip()
-        if custom: b.shelf=custom
+        save_metadata(b)
         db.session.add(b); db.session.commit()
         flash(f"Kitap kaydedildi. Envanter numarası: {b.inventory_no}","success")
         return return_to_previous("books")
-    return render_template("book_form.html",book=None,manual_shelf=manual_shelf_for_current_library(),suggested_inventory_no=next_inventory_no(current_library_id()),next_url=request.args.get("next", url_for("books")))
+    return render_template("book_form.html",book=None,shelves=standard_shelves_for(current_library_id()), acquisitions=ACQUISITIONS,suggested_inventory_no=next_inventory_no(current_library_id()),next_url=request.args.get("next", url_for("books")))
 
 @app.route("/book/<int:book_id>/edit",methods=["GET","POST"])
 @require_admin
@@ -263,12 +314,12 @@ def edit_book(book_id):
         if new_inventory < 1 or conflict:
             flash("Bu envanter numarası bu kütüphanede zaten kullanılıyor veya geçersiz.","error"); return redirect(url_for("edit_book",book_id=b.id, next=request.form.get("next", url_for("books"))))
         b.inventory_no=new_inventory
-        for field in ["title","author","isbn","publisher","publication_year","edition","language","page_count","origin","notes"]:
+        for field in ["title","author","isbn","publisher","publication_year","page_count","origin","notes"]:
             setattr(b,field,request.form.get(field,"").strip())
-        custom=request.form.get("custom_shelf","").strip()
-        b.shelf=custom or request.form.get("shelf","A1").strip()
+        b.shelf=request.form.get("shelf", "").strip()
+        save_metadata(b)
         db.session.commit(); flash("Kitap güncellendi.","success"); return return_to_previous("books")
-    return render_template("book_form.html",book=b,manual_shelf=manual_shelf_for_current_library(),next_url=request.args.get("next", url_for("books")))
+    return render_template("book_form.html",book=b,shelves=standard_shelves_for(b.library_id), acquisitions=ACQUISITIONS,next_url=request.args.get("next", url_for("books")))
 
 @app.route("/book/<int:book_id>/delete",methods=["POST"])
 @require_admin
@@ -276,9 +327,8 @@ def delete_book(book_id):
     b=Book.query.get_or_404(book_id)
     if b.active_loan:
         flash("Ödünçteki kitap silinemez. Önce iade alın.","error")
-    elif b.loans:
-        flash("Ödünç geçmişi bulunan kitap silinemez; geçmiş kayıtların korunması için yalnızca hiç işlem görmemiş kitaplar silinebilir.","error")
     else:
+        for loan in b.loans: db.session.delete(loan)
         db.session.delete(b); db.session.commit(); flash("Kitap silindi.","success")
     return return_to_previous("books")
 
@@ -320,10 +370,12 @@ def return_loan(loan_id):
 @require_admin
 def loans():
     q=request.args.get("q","").strip()
-    status=request.args.get("status","all")
+    status=request.args.get("status","active")
+    if status not in ("all", "active", "overdue", "returned"): status="active"
     query=Loan.query.join(Book)
     if status=="active": query=query.filter(Loan.return_date.is_(None))
     elif status=="returned": query=query.filter(Loan.return_date.isnot(None))
+    elif status=="overdue": query=query.filter(Loan.return_date.is_(None), Loan.due_date < date.today())
     results=query.order_by(Loan.loan_date.desc()).all()
     if q: results=[l for l in results if matches_search(q, l.full_name, l.rank, l.book.title, l.book.author, l.book.isbn, l.book.inventory_no)]
     today=date.today()
@@ -332,110 +384,186 @@ def loans():
     return render_template("loans.html",loans=results,q=q,status=status,next_url=request.full_path,
         today=today,overdue_count=overdue_count,due_today_count=due_today_count)
 
-@app.route("/isbn/<isbn>")
-def isbn_lookup(isbn):
-    """Birden fazla katalogdan ISBN bilgisi toplar; boş alanları doldurur."""
-    isbn = "".join(ch for ch in isbn if ch.isdigit() or ch.upper() == "X").upper()
-    if len(isbn) not in (10, 13):
-        return jsonify({"found": False, "isbn": isbn, "message": "ISBN 10 veya 13 karakter olmalıdır."}), 400
+def clean_book_description(value):
+    if isinstance(value, dict):
+        value = value.get("value", "")
+    if not isinstance(value, str):
+        return ""
+    value = re.sub(r"(?i)<(?:br\s*/?|/p|/div)\s*>", "\n", value)
+    value = html.unescape(re.sub(r"<[^>]+>", "", value)).strip()
+    return value[:20000]
 
-    data = {"isbn": isbn}
-    sources = []
-    headers = {"User-Agent": "KutuphaneYonetimSistemi/1.0 (library metadata lookup)"}
+google_retry_after = 0
 
-    # 1) Google Books: başlık, yazar, yayınevi, tarih, dil ve sayfa sayısı.
-    try:
-        r = requests.get(
-            "https://www.googleapis.com/books/v1/volumes",
-            params={"q": "isbn:" + isbn, "maxResults": 5},
-            headers=headers, timeout=10
-        )
-        r.raise_for_status()
-        items = r.json().get("items", [])
-        for item in items:
-            v = item.get("volumeInfo", {})
-            identifiers = v.get("industryIdentifiers", [])
-            ids = {x.get("identifier", "") for x in identifiers}
-            if ids and isbn not in ids:
-                continue
-            candidate = {
-                "title": v.get("title", ""),
-                "author": ", ".join(v.get("authors", [])),
-                "publisher": v.get("publisher", ""),
-                "publication_year": str(v.get("publishedDate", ""))[:4],
-                "language": v.get("language", ""),
-                "page_count": str(v.get("pageCount", "") or ""),
-            }
-            for key, value in candidate.items():
-                if value and not data.get(key):
-                    data[key] = value
-            if any(candidate.values()):
-                sources.append("Google Books")
-                break
-    except Exception:
-        pass
-
-    # 2) Open Library Books API: edition seviyesindeki yayınevi ve sayfa bilgisi.
-    try:
-        r = requests.get(
-            "https://openlibrary.org/api/books.json",
-            params={"bibkeys": "ISBN:" + isbn, "jscmd": "data", "format": "json"},
-            headers=headers, timeout=10
-        )
-        r.raise_for_status()
-        record = r.json().get("ISBN:" + isbn, {})
-        candidate = {
-            "title": record.get("title", ""),
-            "author": ", ".join(a.get("name", "") for a in record.get("authors", []) if a.get("name")),
-            "publisher": ", ".join(p.get("name", "") for p in record.get("publishers", []) if p.get("name")),
-            "publication_year": str(record.get("publish_date", ""))[-4:],
-            "page_count": str(record.get("number_of_pages", "") or ""),
-        }
-        found = False
-        for key, value in candidate.items():
-            if value and not data.get(key):
-                data[key] = value
-                found = True
-        if found:
-            sources.append("Open Library")
-    except Exception:
-        pass
-
-    # 3) ISBN'e doğrudan yönlenen Open Library edition uç noktası (ek yedek).
-    if not data.get("title") or not data.get("page_count") or not data.get("publisher"):
+def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
+    from concurrent.futures import ThreadPoolExecutor
+    isbn = metadata.isbn_norm(isbn)
+    if len(isbn) not in (10,13): isbn = ""
+    data={"isbn":isbn}; sources=[]; report={}
+    def merge(candidate, name):
+        candidate=dict(candidate)
+        if candidate.get("genre"): candidate["genre"]=str(candidate["genre"]).strip()[:250]
+        if name=="Kitapyurdu" and candidate.get("genre"):
+            candidate["genre"]=metadata.clean_category(candidate["genre"]); data.pop("genre",None)
+        added=False
+        for k,v in candidate.items():
+            if v and not data.get(k): data[k]=v; added=True
+        if added: sources.append(name)
+    if source in ("all","kitapyurdu") or direct_url:
+        merge(metadata.retail(metadata.SITES[0],isbn,title,author,report,direct_url=direct_url),"Kitapyurdu")
+    def google():
+        global google_retry_after
+        data={}; sources=[]; report={}; headers={"User-Agent":"KutuphaneMetadata/1.0"}
+        # 1) Google Books: başlık, yazar, yayınevi, tarih, dil ve sayfa sayısı.
         try:
-            r = requests.get(f"https://openlibrary.org/isbn/{isbn}.json", headers=headers, timeout=10)
-            if r.ok:
-                v = r.json()
+            import time
+            if time.monotonic() < google_retry_after: raise ValueError("Geçici sorgu sınırı; daha sonra tekrar denenebilir.")
+            r = requests.get(
+                "https://www.googleapis.com/books/v1/volumes",
+                params={"q": "isbn:" + isbn, "maxResults": 5},
+                headers=headers, timeout=(2,3)
+            )
+            if r.status_code == 429:
+                google_retry_after = time.monotonic() + max(300, int(r.headers.get("Retry-After", "300")) if r.headers.get("Retry-After", "").isdigit() else 300)
+                raise ValueError("Geçici sorgu sınırı (429); daha sonra tekrar denenebilir.")
+            r.raise_for_status()
+            items = r.json().get("items", [])
+            for item in items:
+                v = item.get("volumeInfo", {})
+                identifiers = v.get("industryIdentifiers", [])
+                ids = {x.get("identifier", "") for x in identifiers}
+                if isbn not in ids:
+                    continue
                 candidate = {
+                    "notes": clean_book_description(v.get("description")),
                     "title": v.get("title", ""),
-                    "publisher": ", ".join(v.get("publishers", []) or []),
-                    "publication_year": str(v.get("publish_date", ""))[-4:],
-                    "page_count": str(v.get("number_of_pages", "") or ""),
+                    "author": ", ".join(v.get("authors", [])),
+                    "publisher": v.get("publisher", ""),
+                    "publication_year": str(v.get("publishedDate", ""))[:4],
+                    "language": v.get("language", ""),
+                    "page_count": str(v.get("pageCount", "") or ""),
+                    "genre": ", ".join(v.get("categories", []) or [])[:250],
+                    "cover_url": (v.get("imageLinks", {}).get("thumbnail") or v.get("imageLinks", {}).get("smallThumbnail") or "").replace("http://", "https://", 1),
                 }
-                found = False
                 for key, value in candidate.items():
                     if value and not data.get(key):
                         data[key] = value
-                        found = True
-                if found:
-                    sources.append("Open Library ISBN")
-        except Exception:
-            pass
+                if any(candidate.values()):
+                    sources.append("Google Books")
+                    break
+        except Exception as exc:
+            report["Google Books" if "Google Books" not in report else "Open Library"] = str(exc)[:250]
 
-    data["found"] = bool(data.get("title") or data.get("author") or data.get("publisher"))
-    data["sources"] = list(dict.fromkeys(sources))
-    return jsonify(data)
+        report.setdefault("Google Books", "Bulundu" if "Google Books" in sources else "Sonuç yok")
+        return data, report
+    def openlibrary():
+        data={}; sources=[]; report={}; headers={"User-Agent":"KutuphaneMetadata/1.0"}
+        # 2) Open Library Books API: edition seviyesindeki yayınevi ve sayfa bilgisi.
+        try:
+            r = requests.get(
+                "https://openlibrary.org/api/books.json",
+                params={"bibkeys": "ISBN:" + isbn, "jscmd": "data", "format": "json"},
+                headers=headers, timeout=(2,3)
+            )
+            r.raise_for_status()
+            record = r.json().get("ISBN:" + isbn, {})
+            candidate = {
+                "notes": clean_book_description(record.get("description")),
+                "title": record.get("title", ""),
+                "author": ", ".join(a.get("name", "") for a in record.get("authors", []) if a.get("name")),
+                "publisher": ", ".join(p.get("name", "") for p in record.get("publishers", []) if p.get("name")),
+                "publication_year": str(record.get("publish_date", ""))[-4:],
+                "page_count": str(record.get("number_of_pages", "") or ""),
+                "genre": ", ".join(x.get("name", "") for x in record.get("subjects", []) if x.get("name"))[:250],
+                "cover_url": (record.get("cover", {}).get("large") or record.get("cover", {}).get("medium") or "").replace("http://", "https://", 1),
+            }
+            if record and not data.get("origin"):
+                try:
+                    edition=requests.get("https://openlibrary.org/isbn/"+isbn+".json",headers=headers,timeout=(2,3))
+                    if edition.ok:
+                        ed=edition.json()
+                        translated=bool(ed.get("translated_from") or ed.get("translation_of") or re.search(r"\b(?:translated by|çeviren|çevirmen)\b",str(ed.get("by_statement","")),re.I))
+                        candidate["origin"]=metadata.classify_origin(translated=translated)
+                except (requests.RequestException,ValueError): pass
+            found = False
+            for key, value in candidate.items():
+                if value and not data.get(key):
+                    data[key] = value
+                    found = True
+            if found:
+                sources.append("Open Library")
+        except Exception as exc:
+            report["Open Library"] = str(exc)[:250]
+
+        report.setdefault("Open Library", "Bulundu" if "Open Library" in sources else "Sonuç yok")
+        return data, report
+    jobs=[]
+    if isbn and source in ("fast","all","google"): jobs.append(("Google Books",google))
+    if isbn and source in ("fast","all","openlibrary"): jobs.append(("Open Library",openlibrary))
+    if jobs:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[(name,pool.submit(fn)) for name,fn in jobs]
+            for name,f in futures:
+                candidate,diagnostic=f.result(); merge(candidate,name); report.update(diagnostic)
+    if source in ("all","kitapyurdu") and not direct_url and not all(data.get(k) for k in ("notes","genre")):
+        t=data.get("title") or title; a=data.get("author") or author
+        if isbn and t and a:
+            retry={}; merge(metadata.retail(metadata.SITES[0],isbn,t,a,retry,search_text=t+' '+a),"Kitapyurdu")
+            report["Kitapyurdu (ad/yazar)"]=retry.get("Kitapyurdu", "Sonuç yok")
+    data.update(found=bool(data.get("title") or data.get("author") or data.get("notes")),sources=list(dict.fromkeys(sources)),diagnostics=report)
+    return data
+
+@app.route("/isbn/<isbn>")
+@require_admin
+def isbn_lookup(isbn):
+    return jsonify(lookup_metadata(isbn, request.args.get("title", "")[:300], request.args.get("author", "")[:250], request.args.get("url", "")[:1000]))
+
+@app.route("/metadata/search")
+@require_admin
+def metadata_search():
+    title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
+    if not title or not author: return jsonify(message="Kitap adı ve yazar gerekli."),400
+    return jsonify(lookup_metadata("", title, author, request.args.get("url", "")[:1000]))
+
+@app.route("/metadata/bulk", methods=["POST"])
+@require_admin
+def metadata_bulk():
+    lid=current_library_id()
+    if not lid: abort(403)
+    payload=request.get_json() or {}
+    if payload.get("library_id") != lid: abort(409)
+    mode=payload.get("mode","missing"); source=payload.get("source","all")
+    if mode not in ("missing","selected","all") or source not in ("all","kitapyurdu","google","openlibrary"): abort(400)
+    keys=("notes","genre","cover_url","publisher","publication_year","page_count","origin")
+    def empty(b,k): return not str(getattr(b,k) or "").strip() or (k=="origin" and b.origin=="Belirtilmemiş")
+    if payload.get("list"):
+        rows=Book.query.filter_by(library_id=lid).all()
+        selected=set(str(x) for x in payload.get("selected",[]))
+        return jsonify(ids=[b.id for b in rows if (b.isbn or (b.title and b.author)) and (mode!="selected" or str(b.id) in selected) and (mode!="missing" or any(empty(b,k) for k in keys))])
+    b=Book.query.filter_by(id=payload.get("id"),library_id=lid).first_or_404()
+    data=lookup_metadata(b.isbn or "", b.title, b.author, source=source)
+    fields=[]
+    for k in keys:
+        if (empty(b,k) or payload.get("overwrite") is True or k=="origin" or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
+            value=data[k]
+            if k=="origin" and value not in ("Yerli","Yabancı"): continue
+            if k=="page_count":
+                try: value=int(value)
+                except (ValueError,TypeError): continue
+                if value<=0: continue
+            if str(getattr(b,k) or "")!=str(value): setattr(b,k,value); fields.append(k)
+    db.session.commit()
+    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,diagnostics=data.get("diagnostics",{}))
 
 @app.route("/export")
 @require_admin
 def export_excel():
     wb=Workbook(); ws=wb.active; ws.title="Kitaplar"
-    ws.append(["Envanter No","Kitap Adı","Yazar","ISBN","Yayınevi","Basım Yılı","Baskı","Dil","Yerli/Yabancı","Raf","Kayıt Tarihi","Durum","Üzerindeki Personel"])
+    ws.append(["Envanter No","Kitap Adı","Yazar","ISBN","Yayınevi","Basım Yılı","Yerli/Yabancı","Raf","Kayıt Tarihi","Durum","Üzerindeki Personel","Kategori","Temin Şekli","Bağışlayan"])
     for b in Book.query.order_by(Book.id).all():
         l=b.active_loan
-        ws.append([b.inventory_no,b.title,b.author,b.isbn,b.publisher,b.publication_year,b.edition,b.language,b.origin,b.shelf,
-          b.added_at.isoformat(), "Ödünçte" if l else "Rafta", f"{l.rank} {l.full_name}" if l else ""])
+        ws.append([b.inventory_no,b.title,b.author,b.isbn,b.publisher,b.publication_year,b.origin,b.shelf,
+          b.added_at.isoformat(), "Ödünçte" if l else "Rafta", f"{l.rank} {l.full_name}" if l else "",b.genre,b.acquisition,b.donor])
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return send_file(out,as_attachment=True,download_name="kutuphane_kitap_listesi.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -478,7 +606,7 @@ def import_excel():
             b = Book(library_id=batch.library_id, inventory_no=inventory_no, title=row["title"], author=row["author"], isbn=row["isbn"],
                      publisher=row.get("publisher", ""), publication_year=row.get("publication_year", ""),
                      edition="", language=row.get("language", ""), page_count=row.get("page_count", ""),
-                     origin=row.get("origin", "Yerli"), shelf=row.get("shelf", ""))
+                     origin=row.get("origin", "Belirtilmemiş"), shelf=row.get("shelf", ""), genre=row.get("genre", ""), acquisition=row.get("acquisition", "Belirtilmemiş"), donor=row.get("donor", ""))
             db.session.add(b); added += 1
         db.session.delete(batch); db.session.commit()
         flash(f"{added} kitap eklendi. {skipped} satır atlandı.", "success")
@@ -511,6 +639,11 @@ def import_excel():
                 try: inventory_no = int(float(inv_raw)) if inv_raw else None
                 except ValueError: inventory_no = -1
                 if not any((isbn, title, author, inv_raw)): continue
+                def optional_cell(name):
+                    i = headers.index(name) if name in headers else len(vals)
+                    return str(vals[i] or "").strip() if i < len(vals) else ""
+                acquisition = optional_cell("temin şekli")
+                if acquisition not in ACQUISITIONS: acquisition = "Belirtilmemiş"
                 meta = {}
                 if isbn:
                     try:
@@ -522,7 +655,7 @@ def import_excel():
                                 if ids and isbn not in ids: continue
                                 meta = {"title":v.get("title", ""), "author":", ".join(v.get("authors", [])),
                                         "publisher":v.get("publisher", ""), "publication_year":str(v.get("publishedDate", ""))[:4],
-                                        "language":v.get("language", ""), "page_count":str(v.get("pageCount", "") or "")}
+                                        "language":v.get("language", ""), "page_count":str(v.get("pageCount", "") or ""), "genre":", ".join(v.get("categories", []) or [])[:250]}
                                 break
                     except Exception: pass
                     if not meta.get("title") or not meta.get("author"):
@@ -549,8 +682,8 @@ def import_excel():
                 review.append({"row_num":row_num,"isbn":isbn,"title":final_title,"author":final_author,"shelf":shelf,"inventory_no":inventory_no,"inventory_conflict":inventory_conflict,
                                "publisher":meta.get("publisher",""),"publication_year":meta.get("publication_year",""),
                                "language":meta.get("language",""),"page_count":meta.get("page_count",""),
-                               "origin":"Yerli" if meta.get("language","").lower() in ("tr","tur","") else "Yabancı",
-                               "mismatch":mismatch,"duplicate":duplicate,"meta_title":meta.get("title",""),"meta_author":meta.get("author","")})
+                               "origin":optional_cell("yerli/yabancı") if optional_cell("yerli/yabancı") in ("Yerli","Yabancı","Belirtilmemiş") else (meta.get("origin") or "Belirtilmemiş"),
+                               "genre":(optional_cell("kategori") or optional_cell("tür") or metadata.category(meta.get("genre", "")))[:250], "acquisition":acquisition, "donor":optional_cell("bağışlayan")[:250] if acquisition=="Bağış" else "", "mismatch":mismatch,"duplicate":duplicate,"meta_title":meta.get("title",""),"meta_author":meta.get("author","")})
             token = str(uuid.uuid4())
             batch = ImportBatch(token=token, library_id=current_library_id(), payload=json.dumps(review, ensure_ascii=False))
             db.session.add(batch); db.session.commit()
@@ -563,7 +696,7 @@ def import_excel():
 @app.route("/template")
 def template_excel():
     wb=Workbook(); ws=wb.active; ws.title="Kitaplar"
-    ws.append(["Envanter No","ISBN","Kitap Adı","Yazar","Raf"])
+    ws.append(["Envanter No","ISBN","Kitap Adı","Yazar","Raf","Kategori","Temin Şekli","Bağışlayan"])
     ws.append(["","9789751705274","Nutuk","Mustafa Kemal Atatürk",""])
     ws.column_dimensions["A"].width=16; ws.column_dimensions["B"].width=20; ws.column_dimensions["C"].width=38; ws.column_dimensions["D"].width=30; ws.column_dimensions["E"].width=18
     out=io.BytesIO(); wb.save(out); out.seek(0)
@@ -600,9 +733,12 @@ def viewer_catalog():
     if session.get("role") != "viewer": return redirect(url_for("login"))
     q=request.args.get("q","").strip()
     query=Book.query.join(Library, Book.library_id==Library.id)
+    tab=request.args.get("library",type=int)
+    if tab: query=query.filter(Book.library_id==tab)
     rows=query.order_by(Library.id,Book.title).all()
+    rows, filters = catalog_filters(rows, tab)
     if q: rows=[b for b in rows if matches_search(q, b.title, b.author, b.isbn, b.inventory_no, b.library.name, b.shelf)]
-    return render_template("viewer.html",books=rows)
+    return render_template("viewer.html",books=rows,q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all())
 
 @app.route("/switch-library", methods=["POST"])
 def switch_library():
@@ -612,7 +748,7 @@ def switch_library():
     return redirect(request.referrer or url_for("index"))
 
 @app.route("/admin/users", methods=["GET","POST"])
-@require_main
+@require_admin
 def manage_users():
     if request.method=="POST":
         username=request.form.get("username","").strip()
@@ -620,6 +756,7 @@ def manage_users():
         role=request.form.get("role","manager")
         ids=request.form.getlist("library_ids",type=int)
         valid_ids={x.id for x in Library.query.filter(Library.id.in_(ids)).all()}
+        if current_role()=="manager" and (role!="manager" or not valid_ids.issubset(set(session["library_ids"]))): abort(403)
         if not username or len(password)<10 or role not in ("manager","main_admin"):
             flash("Kullanıcı adı, geçerli rol ve en az 10 karakterli parola girin.","error")
         elif role=="manager" and not valid_ids:
@@ -636,7 +773,9 @@ def manage_users():
     users=User.query.order_by(User.username).all()
     for u in users:
         u.library_ids=[x.library_id for x in UserLibrary.query.filter_by(user_id=u.id).all()]
-    return render_template("users.html",users=users,libraries=Library.query.order_by(Library.id).all())
+    if current_role()=="manager":
+        users=[u for u in users if u.role=="manager" and u.library_ids and set(u.library_ids).issubset(set(session["library_ids"]))]
+    return render_template("users.html",users=users,libraries=Library.query.filter(Library.id.in_(session["library_ids"])).order_by(Library.id).all())
 
 @app.route("/admin/users/<int:user_id>/permissions",methods=["POST"])
 @require_main
@@ -693,8 +832,47 @@ def deactivate_user(user_id):
         u.active=False; db.session.commit(); flash("Kullanıcı pasifleştirildi.","success")
     return redirect(url_for("manage_users"))
 
+
+@app.route("/admin/users/<int:user_id>/delete",methods=["POST"])
+@require_admin
+def delete_user(user_id):
+    u=User.query.get_or_404(user_id)
+    ids={x.library_id for x in UserLibrary.query.filter_by(user_id=u.id).all()}
+    if u.id==session.get("user_id") or (current_role()=="manager" and (u.role!="manager" or not ids or not ids.issubset(set(session["library_ids"])))): abort(403)
+    UserLibrary.query.filter_by(user_id=u.id).delete()
+    db.session.delete(u); db.session.commit()
+    return redirect(url_for("manage_users"))
+
+@app.route("/delete-selected/<kind>",methods=["POST"])
+@require_admin
+def delete_selected(kind):
+    ids=request.form.getlist("ids",type=int)
+    if kind=="books":
+        rows=Book.query.filter(Book.id.in_(ids)).all()
+        for b in rows:
+            if b.active_loan: continue
+            for l in b.loans: db.session.delete(l)
+            db.session.delete(b)
+    elif kind in ("loans","personnel"):
+        rows=Loan.query.filter(Loan.id.in_(ids)).all()
+        if kind=="personnel":
+            keys={(l.rank,l.full_name) for l in rows}
+            rows=[l for l in Loan.query.all() if (l.rank,l.full_name) in keys]
+            active={(l.rank,l.full_name) for l in rows if not l.return_date}
+            rows=[l for l in rows if (l.rank,l.full_name) not in active]
+        for l in rows:
+            if l.return_date: db.session.delete(l)
+    else: abort(404)
+    db.session.commit(); flash("Silinebilir seçili kayıtlar silindi. Aktif ödünç kayıtları korundu.","success")
+    return redirect(url_for(kind))
+
 with app.app_context():
     db.create_all()
+    # Yeni alanlar mevcut kayıtları değiştirmeden eklenir.
+    columns = {c["name"] for c in inspect(db.engine).get_columns("book")}
+    with db.engine.begin() as conn:
+        for name, definition in (("cover_url", "VARCHAR(1000) DEFAULT ''"), ("genre", "VARCHAR(250) DEFAULT ''"), ("acquisition", "VARCHAR(30) DEFAULT 'Belirtilmemiş'"), ("donor", "VARCHAR(250) DEFAULT ''")):
+            if name not in columns: conn.execute(text(f"ALTER TABLE book ADD COLUMN {name} {definition}"))
     # Geriye uyumlu, veri silmeyen şema genişletmesi.
     inspector=inspect(db.engine)
     for table in ("book","loan"):

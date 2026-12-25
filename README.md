@@ -28,7 +28,7 @@ Uygulama henüz internette yayınlanmış değildir. Çok cihazlı kullanım iç
 **Önemli:** Bu sürüm prototiptir. Gerçek kurumsal/personel verisi girilmeden önce kullanıcı girişi ve rol bazlı yetkilendirme, otomatik yedekleme, denetim kayıtları, güvenli oturum yönetimi ve veri koruma kontrolleri tamamlanmalıdır. Ayarlar ekranındaki dışa aktarma ve içe aktarma bağlantıları işlevseldir; güvenlik/backup yönetim paneli henüz uygulanmamıştır.
 
 ## Excel şablonu
-Uygulamadaki Ayarlar > Excel Şablonunu İndir bağlantısını kullanın. Sütunlar: Kitap Adı, Yazar, ISBN, Yayınevi, Basım Yılı, Baskı, Dil, Yerli/Yabancı, Raf. Her fiziksel nüsha ayrı kayıt ve ayrı envanter numarası alır; aynı ISBN tekrarlanabilir.
+Uygulamadaki Ayarlar > Excel Şablonunu İndir bağlantısını kullanın. Sütunlar: Envanter No, ISBN, Kitap Adı, Yazar, Raf, Tür, Temin Şekli, Bağışlayan. Her fiziksel nüsha ayrı kayıt ve ayrı envanter numarası alır; aynı ISBN tekrarlanabilir.
 
 
 ### ISBN metadata update

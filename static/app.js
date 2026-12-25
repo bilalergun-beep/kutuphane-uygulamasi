@@ -26,7 +26,7 @@ async function startCamera() {
 const scanBtn = document.getElementById('scanButton');
 if (scanBtn) scanBtn.addEventListener('click', async () => {
   try {
-    if (!('BarcodeDetector' in window)) { alert('Bu tarayıcı barkod taramayı desteklemiyor. “Numarayı oku” seçeneğini deneyebilirsin.'); return; }
+    if (!('BarcodeDetector' in window)) { alert('Bu tarayıcı barkod taramayı desteklemiyor. ISBN numarasını elle girebilirsin.'); return; }
     await startCamera();
     statusEl.textContent = 'Barkodu kameranın içine al.';
     const detector = new BarcodeDetector({formats:['ean_13','ean_8','code_128']});
@@ -47,54 +47,38 @@ if (scanBtn) scanBtn.addEventListener('click', async () => {
   } catch (e) { stopCamera(); alert('Kamera açılamadı. Kamera iznini ve HTTPS bağlantısını kontrol et.'); }
 });
 
-const ocrBtn = document.getElementById('ocrButton');
-if (ocrBtn) ocrBtn.addEventListener('click', async () => {
-  try { await startCamera(); statusEl.textContent = 'ISBN numarasını ekranda net ve büyük görünecek şekilde tut, sonra “Kameradaki numarayı tanı” düğmesine bas.'; }
-  catch (e) { stopCamera(); alert('Kamera açılamadı. Kamera iznini ve HTTPS bağlantısını kontrol et.'); }
-});
-
 document.getElementById('stopCameraButton')?.addEventListener('click', stopCamera);
-document.getElementById('readNumberButton')?.addEventListener('click', async () => {
-  const button = document.getElementById('readNumberButton');
-  if (!cameraStream || !video.videoWidth) return;
-  if (!window.Tesseract) { alert('Rakam tanıma kütüphanesi yüklenemedi. İnternet bağlantısını kontrol et.'); return; }
-  button.disabled = true; button.textContent = 'Rakamlar tanınıyor...';
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d', {willReadFrequently:true});
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const result = await Tesseract.recognize(canvas, 'eng', {logger: m => { if (m.status === 'recognizing text') statusEl.textContent = `Rakamlar okunuyor: %${Math.round((m.progress || 0)*100)}`; }});
-    const text = result.data.text.replace(/[^0-9Xx]/g, '');
-    const match = text.match(/(?:97[89]\d{10}|\d{9}[\dXx])/);
-    if (match) { isbnInput.value = match[0].toUpperCase(); statusEl.textContent = 'ISBN numarası okundu. Şimdi bilgileri getirebilirsin.'; stopCamera(); }
-    else { statusEl.textContent = 'Numara net okunamadı. Kamerayı yaklaştırıp tekrar dene veya elle yaz.'; }
-  } catch (e) { statusEl.textContent = 'Rakam tanıma başarısız oldu. Tekrar deneyebilirsin.'; }
-  finally { button.disabled = false; button.textContent = 'Kameradaki numarayı tanı'; }
-});
 
 const lookup = document.getElementById('lookupButton');
 if (lookup) lookup.addEventListener('click', async () => {
   const isbn = isbnInput.value.trim().replace(/[^0-9Xx]/g, '').toUpperCase();
-  if (!isbn) { alert('Önce ISBN gir veya kamerayla okut.'); return; }
+  const title = document.getElementById('title').value.trim(), author = document.getElementById('author').value.trim();
+  if (!isbn && !(title && author)) { alert('ISBN veya kitap adı ve yazar gir.'); return; }
   lookup.disabled = true; lookup.textContent = 'Kaynaklar aranıyor...';
   try {
-    const r = await fetch('/isbn/' + encodeURIComponent(isbn));
+    const r = await fetch((isbn ? '/isbn/' + encodeURIComponent(isbn) : '/metadata/search') + '?' + new URLSearchParams({title,author}));
     const d = await r.json();
     if (!r.ok) throw new Error(d.message || 'ISBN sorgusu başarısız.');
-    if (!d.found) { alert('Bu ISBN için kaynaklarda kitap bilgisi bulunamadı. Alanları elle doldurabilirsin.'); }
+    const diagnostic = Object.entries(d.diagnostics || {}).map(([k,v]) => k + ': ' + v).join('\n');
+    if (!d.found) { alert('Bu ISBN için kaynaklarda kitap bilgisi bulunamadı. Alanları elle doldurabilirsin.\n' + diagnostic); }
     else {
-      for (const k of ['title','author','publisher','publication_year','language','page_count','isbn']) {
+      for (const k of ['title','author','publisher','publication_year','page_count','isbn','genre','cover_url','notes']) {
         const el = document.getElementById(k);
         // Var olan kullanıcı girişini ezme; yalnızca boş alanı doldur.
         if (el && d[k] && !el.value.trim()) el.value = d[k];
       }
+      const origin = document.getElementById("origin");
+      if (origin && origin.value === "Belirtilmemiş" && ["Yerli","Yabancı"].includes(d.origin)) origin.value=d.origin;
+      updateCover();
       const names = (d.sources || []).join(', ') || 'kataloglar';
-      const missing = ['title','author','publisher','publication_year','page_count'].filter(k => !d[k]);
-      alert(`Bilgiler bulundu. Kaynaklar: ${names}.` + (missing.length ? ` Bulunamayan alanlar: ${missing.join(', ')}.` : '') + ' Kaydetmeden önce kontrol et.');
+      const missing = ['title','author','publisher','publication_year','page_count','genre','cover_url','notes','origin'].filter(k => !d[k]);
+      alert(`Bilgiler bulundu. Kaynaklar: ${names}.` + (missing.length ? ` Bulunamayan alanlar: ${missing.map(k => ({origin:'Yerli / Yabancı',notes:'Kitap açıklaması',genre:'Kategori',cover_url:'Kapak resmi',title:'Kitap adı',author:'Yazar',publisher:'Yayınevi',publication_year:'Basım yılı',page_count:'Sayfa sayısı'}[k] || k)).join(', ')}.` : '') + ' Kaydetmeden önce kontrol et.');
     }
   } catch (e) { alert(e.message || 'ISBN sorgusu yapılamadı. Bilgileri elle girebilirsin.'); }
-  finally { lookup.disabled = false; lookup.textContent = 'ISBN ile bilgileri getir'; }
+  finally { lookup.disabled = false; lookup.textContent = 'ISBN / ad ve yazar ile bilgileri getir'; }
 });
 
 window.addEventListener('pagehide', stopCamera);
+
+function updateCover(){const input=document.getElementById('cover_url'), img=document.getElementById('cover-preview');if(!input||!img)return;img.hidden=!input.value.startsWith('https://');if(!img.hidden)img.src=input.value;}
+document.getElementById('cover_url')?.addEventListener('change',updateCover);
