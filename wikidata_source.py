@@ -1,35 +1,82 @@
-"""Conservative work-level origin lookup; no inference from author name or edition language."""
+"""Bounded Wikidata lookup: exact ISBN or verified work title and author."""
+import os, re, time
 import requests
-from metadata import norm
+from metadata import norm, isbn_norm
 
-API='https://www.wikidata.org/w/api.php'
-HEADERS={'User-Agent':'KutuphaneMetadata/1.0 (library catalog metadata lookup)'}
+API = 'https://www.wikidata.org/w/api.php'
+HEADERS = {'User-Agent': os.getenv('WIKIDATA_USER_AGENT', 'KutuphaneMetadata/1.1 (library catalog lookup; contact: https://github.com/bilalergun-beep/kutuphane-uygulamasi)')}
+WORK_TYPES = {'Q571','Q7725634','Q8261','Q47461344','Q49084','Q25379','Q1279564'}
 
-def get(**params):
-    r=requests.get(API,params={'format':'json',**params},headers=HEADERS,timeout=(2,3)); r.raise_for_status(); return r.json()
+def values(e,p):
+    return [c.get('mainsnak',{}).get('datavalue',{}).get('value') for c in e.get('claims',{}).get(p,[]) if c.get('rank')!='deprecated']
+def ids(e,p):
+    return {v['id'] for v in values(e,p) if isinstance(v,dict) and 'id' in v}
+def names(e):
+    return {norm(v.get('value','')) for v in e.get('labels',{}).values()} | {norm(v.get('value','')) for group in e.get('aliases',{}).values() for v in group} | {norm(v.get('text','')) for p in ('P1476','P1680') for v in values(e,p) if isinstance(v,dict)}
 
-def ids(entity, prop):
-    return {c.get('mainsnak',{}).get('datavalue',{}).get('value',{}).get('id') for c in entity.get('claims',{}).get(prop,[]) if c.get('rank')!='deprecated' and isinstance(c.get('mainsnak',{}).get('datavalue',{}).get('value'),dict)}-{None}
-
-def names(entity):
-    return {norm(v.get('value','')) for v in entity.get('labels',{}).values()} | {norm(v.get('value','')) for group in entity.get('aliases',{}).values() for v in group}
-
-def lookup(title,author):
+def lookup(title,author,isbn=''):
+    deadline=time.monotonic()+15
+    stage='başlangıç'; calls=0
+    def get(**params):
+        nonlocal calls
+        remaining=deadline-time.monotonic()
+        if remaining<=0 or calls>=9: raise requests.Timeout()
+        calls+=1
+        r=requests.get(API,params={'format':'json','maxlag':5,**params},headers=HEADERS,timeout=(min(2,remaining),min(3,remaining)))
+        r.raise_for_status(); data=r.json()
+        if 'error' in data: raise ValueError('API: '+str(data['error'].get('code','unknown'))[:60])
+        return data
+    def entities(keys):
+        keys=sorted(set(keys))[:50]
+        return get(action='wbgetentities',ids='|'.join(keys),props='labels|aliases|claims').get('entities',{}) if keys else {}
+    def search(query,lang='tr'):
+        return {x['id'] for x in get(action='wbsearchentities',search=query,language=lang,limit=8).get('search',[]) if x.get('id')}
     try:
-        hits=get(action='wbsearchentities',search=title,language='tr',limit=5).get('search',[])
-        keys=[x['id'] for x in hits if x.get('id')]
-        if not keys: return '', 'Sonuç yok'
-        works=get(action='wbgetentities',ids='|'.join(keys),props='labels|aliases|claims').get('entities',{})
-        candidates=[w for w in works.values() if norm(title) in names(w) and ids(w,'P50') and ids(w,'P407')]
-        authors=set().union(*(ids(w,'P50') for w in candidates)) if candidates else set()
-        if not authors: return '', 'Doğrulanmış eser bulunamadı'
-        people=get(action='wbgetentities',ids='|'.join(sorted(authors)[:50]),props='labels|aliases').get('entities',{})
-        matches=[w for w in candidates if len(ids(w,'P50'))==1 and any(norm(author) in names(people.get(i,{})) for i in ids(w,'P50'))]
-        # P407 is language of work; reject edition entities and ambiguous matches.
-        matches=[w for w in matches if 'Q3331189' not in ids(w,'P31') and not ids(w,'P629') and ids(w,'P31') & {'Q571','Q7725634','Q8261','Q47461344','Q49084','Q25379','Q1279564'}]
-        if len(matches)!=1: return '', 'Kesin eser/yazar eşleşmesi yok'
-        langs=ids(matches[0],'P407')
-        if len(langs)!=1: return '', 'Özgün dil belirsiz'
-        return ('Yerli' if langs=={'Q256'} else 'Yabancı'), 'Eser ve yazar eşleşti; eser dili esas alındı'
-    except (requests.RequestException,ValueError,KeyError,TypeError):
-        return '', 'Bağlantı veya veri hatası'
+        keys=set(); exact=set(); isbn=isbn_norm(isbn)
+        if len(isbn) in (10,13):
+            stage='ISBN arama'
+            prop='P212' if len(isbn)==13 else 'P957'
+            # Wikidata stores ISBN strings with or without hyphens; verify actual claim below.
+            result=get(action='query',list='search',srsearch=f'haswbstatement:{prop}={isbn}',srnamespace=0,srlimit=8)
+            keys.update(x['title'] for x in result.get('query',{}).get('search',[]) if re.fullmatch(r'Q\d+',x.get('title','')))
+        stage='eser adı arama'
+        if title:
+            keys.update(search(title))
+            if not keys: keys.update(search(title,'en'))
+            if not keys and author:
+                stage='eser ve yazar arama'
+                result=get(action='query',list='search',srsearch=title+' '+author,srnamespace=0,srlimit=8)
+                keys.update(x['title'] for x in result.get('query',{}).get('search',[]) if re.fullmatch(r'Q\d+',x.get('title','')))
+        stage='eser kayıtları'
+        records=entities(keys)
+        for q,e in records.items():
+            if isbn and any(isbn_norm(v)==isbn for p in ('P212','P957') for v in values(e,p) if isinstance(v,str)): exact.add(q)
+        linked=set().union(*(ids(e,'P629') for q,e in records.items() if q in exact or norm(title) in names(e))) if records else set()
+        if linked:
+            stage='özgün eser kayıtları'; records.update(entities(linked))
+        candidates=[e for q,e in records.items() if (q in exact or q in linked or norm(title) in names(e)) and not ids(e,'P629') and 'Q3331189' not in ids(e,'P31') and ids(e,'P31') & WORK_TYPES and ids(e,'P50')]
+        if not candidates: return '', f'Doğrulanabilir eser yok ({len(keys)} aday)'
+        stage='yazar doğrulama'
+        people=entities(set().union(*(ids(e,'P50') for e in candidates)))
+        matches=[e for e in candidates if norm(author) and ((len(ids(e,'P50'))==1 and any(norm(author) in names(people.get(q,{})) for q in ids(e,'P50'))) or any(norm(author)==norm(', '.join(order)) for order in _author_orders(e,people)))]
+        if not matches: return '', 'Eser bulundu; yazar eşleşmedi'
+        langs=[ids(e,'P407') for e in matches]
+        if any(len(x)!=1 for x in langs) or len(set.union(*langs))!=1: return '', 'Özgün eser dili eksik veya çelişkili'
+        return ('Yerli' if langs[0]=={'Q256'} else 'Yabancı'), 'Eser/yazar doğrulandı; özgün eser dili esas alındı'
+    except requests.HTTPError as exc:
+        return '', f'{stage}: HTTP {exc.response.status_code if exc.response is not None else "?"}'
+    except requests.Timeout:
+        return '', f'{stage}: zaman aşımı / sorgu süresi sınırı'
+    except requests.ConnectionError:
+        return '', f'{stage}: bağlantı kurulamadı'
+    except requests.RequestException:
+        return '', f'{stage}: ağ veya HTTP yanıt hatası'
+    except (ValueError,KeyError,TypeError,AttributeError) as exc:
+        return '', f'{stage}: '+(str(exc) if str(exc).startswith('API: ') else 'veri biçimi hatası')
+
+def _author_orders(e,people):
+    from itertools import permutations
+    authors=ids(e,'P50')
+    if not 1<len(authors)<=3: return []
+    labels=[people.get(q,{}).get('labels',{}).get('tr',people.get(q,{}).get('labels',{}).get('en',{})).get('value','') for q in authors]
+    return permutations(labels) if all(labels) else []
