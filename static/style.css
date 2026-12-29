@@ -143,3 +143,5 @@
 .inventory-table tbody td[colspan],.loan-table tbody td[colspan],.personnel-table tbody td[colspan]{display:block!important}
 .inventory-table input[type=checkbox],.loan-table input[type=checkbox],.personnel-table input[type=checkbox]{margin:0!important;justify-self:center}
 }
+
+@media(max-width:760px){.page-personnel .stats.three .stat{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:25px auto auto!important;justify-items:center!important;align-content:center!important;gap:3px!important}.page-personnel .stats.three .stat i,.page-personnel .stats.three .stat b,.page-personnel .stats.three .stat span{grid-column:1!important;justify-self:center!important;text-align:center!important;width:auto}.page-personnel .stats.three .stat span{width:100%;margin:0!important}}

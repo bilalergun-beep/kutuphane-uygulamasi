@@ -215,3 +215,23 @@ def category(value):
     for label,words in [('Askerî',['asker','military','savunma']),('Çocuk – Gençlik',['cocuk','juvenile','children','youngadult']),('Biyografi – Anı',['biyografi','biography','memoir','hatirat']),('Tarih',['tarih','history']),('Psikoloji',['psikoloji','psychology']),('Kişisel Gelişim',['kisiselgelisim','selfhelp']),('Felsefe',['felsefe','philosophy']),('Din',['religion','ilahiyat','islam']),('Bilim – Teknoloji',['bilim','science','technology','teknoloji']),('Araştırma – İnceleme',['arastirma','inceleme','research']),('Edebiyat',['edebiyat','roman','fiction','literature','poetry','siir','hikaye'])]:
         if any(norm(w) in v for w in words): return label
     return ''
+
+
+def title_retail(title,author,report):
+    # Public catalog, same robots and host restrictions as ISBN lookup.
+    from urllib.parse import quote
+    name,base=SITES[0]; host=urlparse(base).hostname
+    try:
+        soup=page(base+quote(title+' '+author),host)
+        links=[]
+        for a in soup.select('a[href]') if soup else []:
+            u=urljoin(base,a['href']); p=urlparse(u)
+            if p.hostname==host and p.path.startswith('/kitap/') and u not in links: links.append(u)
+        for u in links[:4]:
+            detail=page(u,host); fields=html_fields(detail) if detail else {}
+            if norm(title) in norm(fields.get('title','')) and fields.get('author') and (not author or norm(author) in norm(fields['author'])):
+                d=parse(detail,'',fields['title'],fields['author'])
+                if d: report[name]='Bulundu'; return d
+        report[name]='Sonuç yok'
+    except (requests.RequestException,ValueError,TypeError,KeyError) as exc: report[name]='erişim hatası: '+str(exc)[:150]
+    return {}

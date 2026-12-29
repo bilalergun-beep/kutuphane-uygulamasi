@@ -1,0 +1,1 @@
+Test49: Mobil personel istatistikleri, kitap adı araması, kapak kırpma. Canlı API ve tarayıcı testi yapılmadı.

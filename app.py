@@ -737,29 +737,44 @@ def local_candidate(b):
     d.update(cover_image=b.cover_image or "",sources=["Mevcut envanter"],found=True)
     return d
 
-def title_candidates(title,author):
-    rows=Book.query.filter_by(library_id=current_library_id()).all()
+def title_candidates(title,author,diagnostics=None):
+    from concurrent.futures import ThreadPoolExecutor
+    diagnostics = diagnostics if diagnostics is not None else {}
     def norm(v): return re.sub(r"[^a-z0-9]+"," ",normalize_search(v)).strip()
     t=norm(title); a=norm(author)
-    result=[local_candidate(b) for b in rows if t in norm(b.title) and (not a or a in norm(b.author))]
-    try:
-        q=title+(" "+author if author else "")
-        r=requests.get("https://openlibrary.org/search.json",params={"title":title,"author":author,"limit":15},timeout=(3,7)); r.raise_for_status()
-        for v in r.json().get("docs",[]):
-            result.append(dict(title=v.get("title",""),author=", ".join(v.get("author_name",[])),sources=["Open Library (eser)"],found=True))
-    except (requests.RequestException,ValueError): pass
-    try:
-        r=requests.get("https://www.googleapis.com/books/v1/volumes",params={"q":'intitle:'+title+(' inauthor:'+author if author else ''),"maxResults":15},timeout=(3,7)); r.raise_for_status()
-        for item in r.json().get("items",[]):
-            v=item.get("volumeInfo",{}); ids=v.get("industryIdentifiers",[])
-            result.append(dict(title=v.get("title",""),author=", ".join(v.get("authors",[])),isbn=next((x.get("identifier","") for x in ids if x.get("type")=="ISBN_13"),""),publisher=v.get("publisher",""),publication_year=str(v.get("publishedDate",""))[:4],page_count=str(v.get("pageCount") or ""),genre=", ".join(v.get("categories",[])),notes=clean_book_description(v.get("description")),cover_url=v.get("imageLinks",{}).get("thumbnail","").replace("http://","https://",1),sources=["Google Books"],found=True))
-    except (requests.RequestException,ValueError): pass
-    result.sort(key=lambda d:("Mevcut envanter" not in d["sources"],norm(d["title"])!=t,t not in norm(d["title"]),norm(d["title"])))
+    def matches(d):
+        return all(w in norm(d.get('title')) for w in t.split()) and (not a or all(w in norm(d.get('author')) for w in a.split()))
+    result=[local_candidate(b) for b in Book.query.filter_by(library_id=current_library_id()).all() if matches({'title':b.title,'author':b.author})]
+    def query(source):
+        found=[]; errors=[]
+        variants=list(dict.fromkeys([title,normalize_search(title)]))
+        for term in variants:
+            try:
+                if source=='Google Books':
+                    r=requests.get('https://www.googleapis.com/books/v1/volumes',params={'q':term+(' '+author if author else ''),'maxResults':30,'langRestrict':'tr'},timeout=(3,7)); r.raise_for_status()
+                    for item in r.json().get('items',[]):
+                        v=item.get('volumeInfo',{}); ids=v.get('industryIdentifiers',[])
+                        found.append(dict(title=v.get('title',''),author=', '.join(v.get('authors',[])),isbn=next((x.get('identifier','') for x in ids if x.get('type')=='ISBN_13'),''),publisher=v.get('publisher',''),publication_year=str(v.get('publishedDate',''))[:4],page_count=str(v.get('pageCount') or ''),genre=', '.join(v.get('categories',[])),notes=clean_book_description(v.get('description')),cover_url=v.get('imageLinks',{}).get('thumbnail','').replace('http://','https://',1),sources=[source],found=True))
+                else:
+                    r=requests.get('https://openlibrary.org/search.json',params={'q':term+(' '+author if author else ''),'limit':30},timeout=(3,7)); r.raise_for_status()
+                    for v in r.json().get('docs',[]):
+                        found.append(dict(title=v.get('title',''),author=', '.join(v.get('author_name',[])),sources=[source],found=True))
+                if any(matches(d) for d in found): break
+            except (requests.RequestException,ValueError) as exc: errors.append(str(exc)[:120])
+        return [d for d in found if matches(d)], ('erişim hatası: '+errors[-1] if errors else 'Sorgulandı')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sources=['Google Books','Open Library (eser)']
+        for source,(items,status) in zip(sources,pool.map(query,sources)):
+            result.extend(items); diagnostics[source]=status
+    if not result:
+        d=metadata.title_retail(title,author,diagnostics)
+        if d and matches(d): result.append(dict(d,sources=['Kitapyurdu'],found=True))
+    result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t,not bool(d.get('isbn')),norm(d['title'])))
     unique={}
     for d in result:
-        key=(norm(d["title"]),norm(d.get("author")),d.get("isbn") or "",d.get("publisher") or "")
+        key=(norm(d['title']),norm(d.get('author')),d.get('isbn') or '',d.get('publisher') or '')
         unique.setdefault(key,d)
-    return [{**d,**{k:standardize.clean(k,d[k]) for k in ("title","author","publisher","genre") if d.get(k)}} for d in list(unique.values())[:30]]
+    return [{**d,**{k:standardize.clean(k,d[k]) for k in ('title','author','publisher','genre') if d.get(k)}} for d in list(unique.values())[:30]]
 
 @app.route("/isbn/<isbn>")
 @require_admin
@@ -783,7 +798,9 @@ def isbn_lookup(isbn):
 def metadata_search():
     title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
     if not title: return jsonify(message="Kitap adı gerekli."),400
-    return jsonify(candidates=title_candidates(title,author))
+    diagnostics={}
+    candidates=title_candidates(title,author,diagnostics)
+    return jsonify(candidates=candidates,diagnostics=diagnostics)
 
 @app.route("/metadata/origin")
 @require_admin
