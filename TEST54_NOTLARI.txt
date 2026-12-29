@@ -1,0 +1,1 @@
+Test54: Mobil alan sırası, yeni aramada eski seçimin temizlenmesi, tek sayfa numarasının gizlenmesi, yazar vatandaşlığı için doğrulamalı ek sorgu, özel kapak önbelleği 300 saniye. Canlı API ve Render testi yapılmadı.

@@ -72,7 +72,14 @@ def lookup(title,author,isbn='', alternate_titles=()):
         if linked:
             stage='özgün eser kayıtları'; records.update(entities(linked))
         candidates=[e for q,e in records.items() if (q in exact or q in linked or bool(title_norms & names(e))) and not ids(e,'P629') and 'Q3331189' not in ids(e,'P31') and ids(e,'P31') & WORK_TYPES and ids(e,'P50')]
-        if not candidates: return '', f'Doğrulanabilir eser yok ({len(keys)} aday); aranan: {", ".join(titles)}; {author_info}'
+        if not candidates:
+            stage='yazar vatandaşlığı'
+            people=entities(search(author,'en') | search(author,'tr'))
+            verified=[e for e in people.values() if norm(author) in names(e) and 'Q5' in ids(e,'P31') and ids(e,'P106') & {'Q36180','Q6625963','Q482980','Q49757','Q214917','Q11774202'}]
+            if len(verified)==1:
+                citizenship=ids(verified[0],'P27')
+                if citizenship: return ('Yerli' if citizenship & {'Q43','Q12560'} else 'Yabancı'), 'Yazar adı, mesleği ve vatandaşlığı doğrulandı'
+            return '', f'Doğrulanabilir eser yok ({len(keys)} aday); aranan: {", ".join(titles)}; {author_info}'
         stage='yazar doğrulama'
         people=entities(set().union(*(ids(e,'P50') for e in candidates)))
         matches=[e for e in candidates if norm(author) and ((len(ids(e,'P50'))==1 and any(norm(author) in names(people.get(q,{})) for q in ids(e,'P50'))) or any(norm(author)==norm(', '.join(order)) for order in _author_orders(e,people)))]

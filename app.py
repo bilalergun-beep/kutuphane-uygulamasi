@@ -191,8 +191,8 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test53 timing %s %.1f ms",request.endpoint,elapsed)
-    if request.endpoint == "static" and request.args.get("v") == "53" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
+        if request.endpoint != "static": app.logger.warning("Test54 timing %s %.1f ms",request.endpoint,elapsed)
+    if request.endpoint == "static" and request.args.get("v") == "54" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
 
@@ -213,7 +213,7 @@ def access_control():
         if session.get("library_id") not in ids: session["library_id"]=ids[0] if ids else None
     if endpoint in open_endpoints or endpoint.startswith("static"): return
     if not session.get("user_id") and session.get("role") != "viewer": return redirect(url_for("login"))
-    if session.get("role") == "viewer" and endpoint not in {"viewer_catalog", "book_detail", "logout"}: return redirect(url_for("viewer_catalog"))
+    if session.get("role") == "viewer" and endpoint not in {"viewer_catalog", "book_detail", "book_cover", "logout"}: return redirect(url_for("viewer_catalog"))
 
 @app.context_processor
 def inject_globals():
@@ -335,7 +335,8 @@ def book_cover(book_id):
     try: raw=base64.b64decode(b.cover_image.split(",",1)[1],validate=True)
     except (ValueError,IndexError): abort(404)
     import hashlib
-    response=send_file(io.BytesIO(raw),mimetype="image/jpeg",etag=hashlib.sha256(raw).hexdigest(),max_age=0)
+    response=send_file(io.BytesIO(raw),mimetype="image/jpeg",etag=hashlib.sha256(raw).hexdigest(),max_age=300)
+    response.cache_control.public=False
     response.cache_control.private=True
     return response
 
@@ -799,7 +800,7 @@ def title_candidates(title,author,diagnostics=None):
     for d in result:
         for k in ('title','author','publisher','genre'):
             if d.get(k): d[k]=standardize.clean(k,d[k])
-        if d.get('author') and re.search(r'yayinlari|yayinevi|publishing|publisher',norm(d['author'])):
+        if d.get('author') and re.search(r'yay[ıi]nlar[ıi]|yay[ıi]nevi|publishing|publisher',norm(d['author'])):
             if not d.get('publisher'): d['publisher']=d['author']
             d['author']=''
     result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t, d.get('language','') not in ('tr','tur',''), bool(re.search(r'e[- ]?kitap|ebook',str(d.get('publisher','')),re.I)),-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
