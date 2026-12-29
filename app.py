@@ -544,6 +544,23 @@ def complete_candidate(d):
 def missing_fields(d):
     return [k for k in ("publisher","page_count","publication_year","genre","origin","notes","cover_url") if (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")) and not (k=="cover_url" and d.get("cover_image"))]
 
+def resolve_author_origin(author):
+    import wikidata_source
+    key=metadata.norm(standardize.clean("author",author or ""))
+    if not key: return "", "Yazar eksik"
+    # Existing library records act as a persistent author dictionary; conflicts are not guessed.
+    if has_request_context():
+        rows=db.session.query(Book.author,Book.origin).filter(Book.library_id==current_library_id(),Book.origin.in_(("Yerli","Yabancı"))).distinct().all()
+        known={o for a,o in rows if metadata.norm(standardize.clean("author",a or ""))==key}
+        if len(known)==1: return next(iter(known)), "Mevcut envanter: yazar"
+        if len(known)>1: return "", "Envanterde çelişkili yazar bilgisi"
+    return cached_author_origin(author,int(time.time()//3600))
+
+@lru_cache(maxsize=2048)
+def cached_author_origin(author,bucket):
+    import wikidata_source
+    return wikidata_source.author_origin(author)
+
 def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     from concurrent.futures import ThreadPoolExecutor
     isbn = metadata.isbn_norm(isbn)
@@ -673,13 +690,12 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         # Different editions: only work-level fields, never cover/pages/publisher.
         merge(candidate,"Google Books")
         report["Google Books (ad/yazar)"]=diagnostic.get("Google Books","Sonuç yok")
-    if source in ("all","wikidata") and not data.get("origin") and t and a:
-        import wikidata_source
-        alternate_titles, title_status=wikidata_source.catalog_titles(isbn,a,t)
-        origin, status=wikidata_source.lookup(t,a,isbn,alternate_titles)
-        report["Wikidata (alternatif ad)"]=title_status
-        if origin: merge({"origin":origin},"Wikidata")
-        report["Wikidata"]=status
+    if source in ("all","fast","wikidata") and a:
+        origin,status=resolve_author_origin(a)
+        report["Wikidata (yazar)"]=status
+        if origin:
+            data["origin"]=origin
+            sources.append("Wikidata" if status.startswith("Wikidata") else "Mevcut envanter (yazar)")
     if source in ("all","kitapyurdu") and not direct_url and not any(x in report.get("Kitapyurdu", "") for x in ("Erişim kısıtlı", "robots.txt erişime izin vermiyor")) and not all(data.get(k) for k in ("notes","genre","publisher","page_count","cover_url")):
         t=data.get("title") or title; a=data.get("author") or author
         if isbn and t and a:
@@ -761,8 +777,8 @@ def metadata_search():
 def metadata_origin():
     import wikidata_source
     t=request.args.get("title","")[:300]; a=request.args.get("author","")[:250]
-    if not t or not a: return jsonify(origin="")
-    origin,status=wikidata_source.lookup(t,a,request.args.get("isbn","")[:30]); return jsonify(origin=origin,status=status)
+    if not a: return jsonify(origin="")
+    origin,status=resolve_author_origin(a); return jsonify(origin=origin,status=status)
 
 @app.route("/metadata/bulk", methods=["POST"])
 @require_admin
@@ -789,7 +805,7 @@ def metadata_bulk():
         if not b.display_cover and peer.display_cover:
             b.cover_image=peer.cover_image or ""; b.cover_url=peer.cover_url or ""; fields.extend(["cover_image","cover_url"])
     for k in keys:
-        if (empty(b,k) or payload.get("overwrite") is True or k=="origin" or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
+        if (empty(b,k) or payload.get("overwrite") is True or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
             value=standardize.clean(k,data[k]) if k=="genre" else data[k]
             if k=="origin" and value not in ("Yerli","Yabancı"): continue
             if k=="origin" and "Wikidata" in data.get("sources",[]) and not empty(b,k) and payload.get("overwrite") is not True: continue
@@ -800,7 +816,7 @@ def metadata_bulk():
             if str(getattr(b,k) or "")!=str(value): setattr(b,k,str(value)); fields.append(k)
     if fields: share_fields(b, tuple(set(fields)))
     db.session.commit()
-    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,missing=[k for k in keys if empty(b,k)],diagnostics=data.get("diagnostics",{}))
+    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,missing=[k for k in keys if empty(b,k)],diagnostics=data.get("diagnostics",{}),origin=b.origin)
 
 @app.route("/export")
 @require_admin

@@ -128,3 +128,23 @@ def catalog_titles(isbn, author, title=""):
         return [], 'Open Library alternatif ad bağlantı hatası'
     except (ValueError,TypeError,AttributeError):
         return [], 'Open Library alternatif ad veri hatası'
+
+
+def author_origin(author):
+    """Exact human name/alias, unambiguous citizenship; no edition-language guess."""
+    if not norm(author): return '', 'Yazar eksik'
+    try:
+        keys=set()
+        for lang in ('tr','en'):
+            r=requests.get(API,params={'format':'json','action':'wbsearchentities','search':author,'language':lang,'limit':8},headers=HEADERS,timeout=(2,3)); r.raise_for_status()
+            keys.update(x['id'] for x in r.json().get('search',[]) if re.fullmatch(r'Q\d+',x.get('id','')))
+        if not keys: return '', 'Yazar bulunamadı'
+        r=requests.get(API,params={'format':'json','action':'wbgetentities','ids':'|'.join(sorted(keys)),'props':'labels|aliases|claims'},headers=HEADERS,timeout=(2,3)); r.raise_for_status()
+        matches=[e for e in r.json().get('entities',{}).values() if norm(author) in names(e) and 'Q5' in ids(e,'P31')]
+        if len(matches)!=1: return '', 'Yazar eşleşmesi belirsiz'
+        countries=ids(matches[0],'P27')
+        if not countries: return '', 'Vatandaşlık bilgisi yok'
+        local={'Q43','Q12560'}
+        if countries & local: return 'Yerli', 'Wikidata: doğrulanmış yazar vatandaşlığı'
+        return 'Yabancı', 'Wikidata: doğrulanmış yazar vatandaşlığı'
+    except (requests.RequestException,ValueError,KeyError,TypeError): return '', 'Yazar sorgusu başarısız'
