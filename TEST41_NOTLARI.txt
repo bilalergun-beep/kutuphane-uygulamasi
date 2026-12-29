@@ -1,0 +1,1 @@
+Test41: Ana sayfada ISBN bazlı tek gösterim ve nüsha sayısı; Türkçe ad/yayınevi eşleştirmeleri; Google Books baskı detayında kategori ve açıklama taraması. Canlı test gerekli.

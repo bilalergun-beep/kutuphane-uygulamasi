@@ -189,7 +189,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test40 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test41 timing %s %.1f ms",request.endpoint,elapsed)
     return response
 
 @app.before_request
@@ -220,14 +220,26 @@ def inject_globals():
 @require_admin
 def index():
     total=Book.query.count()
-    all_books=Book.query.order_by(Book.id.desc()).limit(5).all()
+    # Group lightweight rows first, without loading cover blobs for the entire catalog.
+    rows=db.session.query(Book.id,Book.isbn,Book.title,Book.author,Book.publisher,Book.edition).order_by(Book.added_at.desc(),Book.id.desc()).all()
+    groups={}
+    for r in rows:
+        isbn=metadata.isbn_norm(r.isbn or "")
+        if len(isbn)==10 and isbn[:9].isdigit() and sum((10-i)*(10 if c=="X" else int(c)) for i,c in enumerate(isbn))%11==0:
+            stem="978"+isbn[:9]; isbn=stem+str((-sum(int(c)*(1 if i%2==0 else 3) for i,c in enumerate(stem)))%10)
+        key=("isbn",isbn) if len(isbn) in (10,13) else ("work",standardize.key(standardize.clean("title",r.title)),standardize.key(standardize.clean("author",r.author)),standardize.key(r.publisher),standardize.key(r.edition)) if r.title and r.author else ("id",r.id)
+        if key not in groups: groups[key]=[r.id,0]
+        groups[key][1]+=1
+    chosen=list(groups.values())[:5]
+    recent_counts=dict(chosen)
+    books_by_id={b.id:b for b in Book.query.filter(Book.id.in_(recent_counts)).all()}
+    recent=[books_by_id[i] for i in recent_counts if i in books_by_id]
     active=Loan.query.filter(Loan.return_date.is_(None)).all()
     overdue=[l for l in active if l.due_date and l.due_date < date.today()]
-    recent=all_books[:5]
     people={}
     for loan in active:
         people[loan.rank+"|"+loan.full_name]={"rank":loan.rank,"name":loan.full_name,"count":people.get(loan.rank+"|"+loan.full_name,{}).get("count",0)+1}
-    return render_template("dashboard.html",total=total,loaned=len(active),on_shelf=total-len(active),people_count=len(people),recent=recent,active=active[:6],overdue=len(overdue))
+    return render_template("dashboard.html",total=total,loaned=len(active),on_shelf=total-len(active),people_count=len(people),recent=recent,recent_counts=recent_counts,active=active[:6],overdue=len(overdue))
 
 ACQUISITIONS = ("Bağış", "Satın alma", "Devir", "Diğer", "Belirtilmemiş")
 def standard_shelves_for(library_id):
@@ -668,7 +680,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         if isbn and t and a:
             retry={}; merge(metadata.retail(metadata.SITES[0],isbn,t,a,retry,search_text=t+' '+a),"Kitapyurdu")
             report["Kitapyurdu (ad/yazar)"]=retry.get("Kitapyurdu", "Sonuç yok")
-    if isbn and source in ("all","google") and not all(data.get(k) for k in ("publisher","page_count")):
+    if isbn and source in ("all","google") and not all(data.get(k) for k in ("publisher","page_count","notes","genre")):
         try:
             r=requests.get("https://www.googleapis.com/books/v1/volumes",params={**google_books_params(isbn),"maxResults":20},timeout=(2,4)); r.raise_for_status()
             for item in r.json().get("items",[]):
@@ -677,8 +689,8 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
                 detail=requests.get("https://www.googleapis.com/books/v1/volumes/"+str(item["id"]),params={k:v for k,v in google_books_params(isbn).items() if k=="key"},timeout=(2,4)); detail.raise_for_status()
                 v=detail.json().get("volumeInfo",{})
                 if any(isbn_equivalent(isbn,x.get("identifier","")) for x in v.get("industryIdentifiers",[])):
-                    merge({"publisher":v.get("publisher",""),"page_count":str(v.get("pageCount") or "")},"Google Books (baskı detayı)")
-                if all(data.get(k) for k in ("publisher","page_count")): break
+                    merge({"publisher":v.get("publisher",""),"page_count":str(v.get("pageCount") or ""),"notes":clean_book_description(v.get("description")),"genre":", ".join(v.get("categories") or [])[:250]},"Google Books (baskı detayı)")
+                if all(data.get(k) for k in ("publisher","page_count","notes","genre")): break
             report["Google Books (baskı detayı)"]="Yayınevi: "+str(data.get("publisher") or "yok")+"; Sayfa: "+str(data.get("page_count") or "yok")
         except (requests.RequestException,ValueError,KeyError) as exc: report["Google Books (baskı detayı)"]=str(exc)[:180]
     for k in ("title","author","publisher","genre"):

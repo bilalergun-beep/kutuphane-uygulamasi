@@ -3,11 +3,13 @@ import re, unicodedata
 def key(s):
     return ''.join(c for c in unicodedata.normalize('NFKD',str(s or '').casefold().replace('ı','i')) if c.isalnum())
 ALIASES={key(x):'Ahmet Mithat Efendi' for x in ['Ahmed Midhat Efendi','Ahmed Midhat (Ahmet Mithat) Efendi','Ahmet Mithat Efendi','Ahmet Midhat Efendi']}
+TITLE_ALIASES={key(x):y for x,y in [('Üss-i İnkılap','Üss-i İnkılap'),('Ussi Inklap','Üss-i İnkılap'),('Felatun Bey ile Rakım Efendi','Felatun Bey ile Rakım Efendi'),('Savas ve Baris','Savaş ve Barış'),('Suc ve Ceza','Suç ve Ceza')]}
+PUBLISHER_ALIASES={key('Dergah Yayinlari'):'Dergâh Yayınları'}
 CONNECT={'ve','ile','veya','yahut','ya','da','de','ki','ama','fakat','ancak'}
 def casing(s):
     def word(m):
         w=m.group(); low=w.translate(str.maketrans('Iİ','ıi')).lower()
-        if low in CONNECT and m.start()>0:return low
+        if m.start()>0 and (low in CONNECT or (m.string[m.start()-1] in "-’'" and low in {"i","ı","u","ü","in","ın","un","ün"})):return low
         if w.isupper() and w in {'ISBN','TDK','TBMM','NATO','ABD','TÜBİTAK','II','III','IV','VI','VII','VIII','IX','XI','XII'}:return w
         return low[:1].translate(str.maketrans('iı','İI')).upper()+low[1:]
     return re.sub(r'[^\W\d_]+',word,' '.join(str(s or '').split()))
@@ -15,6 +17,8 @@ def clean(field,value):
     s=' '.join(str(value or '').split())
     if field=='title':
         s=re.sub(r'\s+[-–|]\s+(?:Türk Edebiyatı|Dünya Edebiyatı|Kitap Satın Al)$','',s,flags=re.I)
+    if field=='title' and key(s) in TITLE_ALIASES:return TITLE_ALIASES[key(s)]
+    if field=='publisher' and key(s) in PUBLISHER_ALIASES:return PUBLISHER_ALIASES[key(s)]
     if field=='author' and key(s) in ALIASES:return ALIASES[key(s)]
     if field=='isbn':return re.sub(r'[\s-]+','',s).upper()
     if field=='shelf':return s.upper()
