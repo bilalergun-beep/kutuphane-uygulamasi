@@ -346,15 +346,27 @@ app.jinja_env.filters["bookclean"] = lambda value, field: standardize.clean(fiel
 @require_admin
 def books():
     q=request.args.get("q","").strip(); shelf=request.args.get("shelf",""); origin=request.args.get("origin",""); status=request.args.get("status","")
-    query=Book.query.options(selectinload(Book.loans))
-    result, filters=catalog_filters(query.order_by(Book.id.asc()).all(), current_library_id())
+    lid=current_library_id()
+    active=Book.loans.any(Loan.return_date.is_(None))
+    base=Book.query.filter(Book.library_id==lid)
+    rows=base.with_entities(Book.id,Book.inventory_no,Book.title,Book.author,Book.isbn,Book.page_count,Book.shelf,Book.genre,Book.origin,active.label('loaned')).all()
+    total=len(rows); loaned=sum(bool(b.loaned) for b in rows)
+    result,filters=catalog_filters(rows,lid)
     if origin: result=[b for b in result if b.origin==origin]
-    if q:
-        result=[b for b in result if matches_search(q, b.title, b.author, b.isbn, b.inventory_no)]
-    if status=="loaned": result=[b for b in result if b.active_loan]
-    elif status=="shelf": result=[b for b in result if not b.active_loan]
-    total=Book.query.count(); loaned=db.session.query(Loan.book_id).filter(Loan.return_date.is_(None)).distinct().count()
-    return render_template("index.html",books=result,total=total,loaned=loaned,q=q,origin=origin,status=status,next_url=request.full_path,**filters)
+    if q: result=[b for b in result if matches_search(q,b.title,b.author,b.isbn,b.inventory_no)]
+    if status in ('loaned','shelf'): result=[b for b in result if bool(b.loaned)==(status=='loaned')]
+    sort=request.args.get('sort','no'); direction=request.args.get('dir','asc')
+    fields={'no':'inventory_no','title':'title','author':'author','isbn':'isbn','pages':'page_count','shelf':'shelf','status':'loaned'}
+    if sort not in fields: sort='no'
+    def key(b):
+        v=getattr(b,fields[sort]); v=('Personelde' if v else 'Rafta') if sort=='status' else v
+        if sort in ('no','pages'): return (int(v) if str(v).isdigit() else -1,b.id)
+        return (tuple((0,int(x)) if x.isdigit() else (1,x) for x in re.split(r'(\d+)',normalize_search(v or ''))),b.id)
+    result.sort(key=key,reverse=direction=='desc')
+    count=len(result); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get('page',1,type=int)))
+    ids=[b.id for b in result[(page-1)*20:page*20]]
+    found={b.id:b for b in base.options(selectinload(Book.loans)).filter(Book.id.in_(ids)).all()}
+    return render_template('index.html',books=[found[i] for i in ids if i in found],total=total,loaned=loaned,q=q,origin=origin,status=status,next_url=request.full_path,page=page,pages=pages,count=count,sort=sort,direction=direction,**filters)
 
 @app.route("/personnel")
 @require_admin
@@ -502,7 +514,7 @@ def loans():
     count=query.count(); pages=max(1,(count+19)//20)
     page=max(1,min(pages,request.args.get('page',1,type=int)))
     results=query.order_by(Loan.loan_date.desc(),Loan.id.desc()).offset((page-1)*20).limit(20).all()
-    return render_template('loans.html',loans=results,q=q,status=status,next_url=request.full_path,today=today,active_count=active_count,overdue_count=overdue_count,returned_count=returned_count,page=page,pages=pages)
+    return render_template('loans.html',loans=results,q=q,status=status,next_url=request.full_path,today=today,active_count=active_count,overdue_count=overdue_count,returned_count=returned_count,page=page,pages=pages,count=count)
 
 @app.route('/loan/select')
 @require_admin
