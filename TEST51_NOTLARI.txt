@@ -1,0 +1,1 @@
+Test51: metadata aliases, category mapping, Turkish edition priority, shortcut manifest. Live translation and provider tests not verified.

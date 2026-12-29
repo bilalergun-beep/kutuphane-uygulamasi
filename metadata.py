@@ -211,6 +211,14 @@ CATEGORIES=['Edebiyat','Tarih','Askerî','Araştırma – İnceleme','Bilim – 
 def category(value):
     if not value: return ''
     if value in CATEGORIES: return value
+    if norm(value) in ('roman','novel','novels'): return 'Roman'
+    if norm(value) in ('fiction','generalfiction'): return 'Kurgu'
+    if norm(value) in ('kurgu','foreignlanguage','foreignlanguagestudy','yabancidil'): return 'Kurgu' if norm(value)=='kurgu' else 'Yabancı Dil'
+    if norm(value) in ('literarycriticism','literarycollections'): return 'Edebiyat'
+    if norm(value) in ('business economics','businesseconomics','economics'): return 'Ekonomi'
+    if norm(value) in ('education',): return 'Eğitim'
+    if norm(value) in ('healthfitness',): return 'Sağlık'
+    if norm(value) in ('comicsgraphicnovels',): return 'Çizgi Roman'
     v=norm(value)
     for label,words in [('Askerî',['asker','military','savunma']),('Çocuk – Gençlik',['cocuk','juvenile','children','youngadult']),('Biyografi – Anı',['biyografi','biography','memoir','hatirat']),('Tarih',['tarih','history']),('Psikoloji',['psikoloji','psychology']),('Kişisel Gelişim',['kisiselgelisim','selfhelp']),('Felsefe',['felsefe','philosophy']),('Din',['religion','ilahiyat','islam']),('Bilim – Teknoloji',['bilim','science','technology','teknoloji']),('Araştırma – İnceleme',['arastirma','inceleme','research']),('Edebiyat',['edebiyat','roman','fiction','literature','poetry','siir','hikaye'])]:
         if any(norm(w) in v for w in words): return label

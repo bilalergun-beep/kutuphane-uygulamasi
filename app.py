@@ -745,9 +745,9 @@ def title_candidates(title,author,diagnostics=None):
     from concurrent.futures import ThreadPoolExecutor
     diagnostics = diagnostics if diagnostics is not None else {}
     def norm(v): return re.sub(r"[^a-z0-9]+"," ",normalize_search(v)).strip()
-    t=norm(title); a=norm(author)
+    t=norm(title); a=norm(standardize.clean('author',author))
     def matches(d):
-        return all(w in norm(d.get('title')) for w in t.split()) and (not a or all(w in norm(d.get('author')) for w in a.split()))
+        return all(w in norm(d.get('title')) for w in t.split()) and (not a or all(w in norm(standardize.clean('author',d.get('author'))) for w in a.split()))
     result=[local_candidate(b) for b in Book.query.filter_by(library_id=current_library_id()).all() if matches({'title':b.title,'author':b.author})]
     def query(source):
         found=[]; errors=[]
@@ -758,7 +758,7 @@ def title_candidates(title,author,diagnostics=None):
                     r=requests.get('https://www.googleapis.com/books/v1/volumes',params={'q':term+(' '+author if author else ''),'maxResults':30,**({'key':os.environ['GOOGLE_BOOKS_API_KEY']} if os.getenv('GOOGLE_BOOKS_API_KEY') else {})},timeout=(3,7)); r.raise_for_status()
                     for item in r.json().get('items',[]):
                         v=item.get('volumeInfo',{}); ids=v.get('industryIdentifiers',[])
-                        found.append(dict(title=v.get('title',''),author=', '.join(v.get('authors',[])),isbn=next((x.get('identifier','') for x in ids if x.get('type')=='ISBN_13'),''),publisher=v.get('publisher',''),publication_year=str(v.get('publishedDate',''))[:4],page_count=str(v.get('pageCount') or ''),genre=', '.join(v.get('categories',[])),notes=clean_book_description(v.get('description')),cover_url=v.get('imageLinks',{}).get('thumbnail','').replace('http://','https://',1),sources=[source],found=True))
+                        found.append(dict(language=v.get('language',''),title=v.get('title',''),author=', '.join(v.get('authors',[])),isbn=next((x.get('identifier','') for x in ids if x.get('type')=='ISBN_13'),''),publisher=v.get('publisher',''),publication_year=str(v.get('publishedDate',''))[:4],page_count=str(v.get('pageCount') or ''),genre=', '.join(v.get('categories',[])),notes=clean_book_description(v.get('description')),cover_url=v.get('imageLinks',{}).get('thumbnail','').replace('http://','https://',1),sources=[source],found=True))
                 else:
                     r=requests.get('https://openlibrary.org/search.json',params={'title':term,'author':author,'limit':30,'fields':'title,author_name,cover_i,cover_edition_key,editions,editions.key,editions.title,editions.isbn,editions.publisher,editions.publish_date,editions.number_of_pages,editions.cover_i'},timeout=(3,7)); r.raise_for_status()
                     for v in r.json().get('docs',[]):
@@ -776,11 +776,14 @@ def title_candidates(title,author,diagnostics=None):
             result.extend(items); diagnostics[source]=status
     for d in metadata.title_retail_candidates(title,author,diagnostics):
         if matches(d): result.append(dict(d,sources=['Kitapyurdu'],found=True))
-    result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t,-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
+    result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t, d.get('language','') not in ('tr','tur',''), bool(re.search(r'e[- ]?kitap|ebook',str(d.get('publisher','')),re.I)),-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
     unique={}
     for d in result:
         key=(norm(d['title']),norm(d.get('author')),d.get('isbn') or '',d.get('publisher') or '')
-        unique.setdefault(key,d)
+        if key not in unique: unique[key]=d
+        elif d.get('isbn'):
+            for field in ('publisher','publication_year','page_count','cover_url','notes','genre'):
+                if not unique[key].get(field) and d.get(field): unique[key][field]=d[field]
     return [{**d,**{k:standardize.clean(k,d[k]) for k in ('title','author','publisher','genre') if d.get(k)}} for d in list(unique.values())[:30]]
 
 @app.route("/isbn/<isbn>")

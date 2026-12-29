@@ -3,8 +3,9 @@ import re, unicodedata
 def key(s):
     return ''.join(c for c in unicodedata.normalize('NFKD',str(s or '').casefold().replace('ı','i')) if c.isalnum())
 ALIASES={key(x):'Ahmet Mithat Efendi' for x in ['Ahmed Midhat Efendi','Ahmed Midhat (Ahmet Mithat) Efendi','Ahmet Mithat Efendi','Ahmet Midhat Efendi']}
+ALIASES.update({key(x):"Sabahattin Ali" for x in ["Sabahaddin Ali","Səbəhəddin Əli","Sabahattin Ali"]})
 TITLE_ALIASES={key(x):y for x,y in [('Üss-i İnkılap','Üss-i İnkılap'),('Ussi Inklap','Üss-i İnkılap'),('Felatun Bey ile Rakım Efendi','Felatun Bey ile Rakım Efendi'),('Savas ve Baris','Savaş ve Barış'),('Suc ve Ceza','Suç ve Ceza')]}
-PUBLISHER_ALIASES={key('Dergah Yayinlari'):'Dergâh Yayınları'}
+PUBLISHER_ALIASES={key('Dergah Yayinlari'):'Dergâh Yayınları',key('Can Yayinlari'):'Can Yayınları',key('Yapi Kredi Yayinlari'):'Yapı Kredi Yayınları'}
 TITLE_ALIASES[key("Hendeklerdeki Ihanet")]= "Hendeklerdeki İhanet"
 TR_WORDS={key(w):w for w in ("İhanet","İstanbul","İnsan","İnkılap","İnanç","İlim","İletişim","İktisat","İstiklal","İstihbarat","Yayınları","Türkiye","Türkçe","Öğretim","Çocuk","Şehir","Günlük","Kültür")}
 CONNECT={'ve','ile','veya','yahut','ya','da','de','ki','ama','fakat','ancak'}
@@ -22,6 +23,7 @@ def clean(field,value):
     if field=='title' and key(s) in TITLE_ALIASES:return TITLE_ALIASES[key(s)]
     if field=='publisher' and key(s) in PUBLISHER_ALIASES:return PUBLISHER_ALIASES[key(s)]
     if field=='author' and key(s) in ALIASES:return ALIASES[key(s)]
+    if field in ('title','author','publisher') and any(c in s for c in 'Əə'):return s
     if field=='isbn':return re.sub(r'[\s-]+','',s).upper()
     if field=='shelf':return s.upper()
     if field=='genre':
