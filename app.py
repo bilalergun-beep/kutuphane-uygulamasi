@@ -6,12 +6,15 @@ from datetime import date, datetime, timedelta
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session, abort, has_request_context
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import or_, event, text, inspect, UniqueConstraint
-from sqlalchemy.orm import with_loader_criteria, Session as SASession, Session as SASession
+from sqlalchemy.orm import with_loader_criteria, Session as SASession
 from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import Workbook, load_workbook
 import requests
 import metadata
+import standardize
+import time
+from sqlalchemy.orm import selectinload
 from functools import lru_cache
 
 app = Flask(__name__)
@@ -70,6 +73,12 @@ class Book(db.Model):
     @property
     def active_loan(self):
         return next((x for x in self.loans if x.return_date is None), None)
+
+@event.listens_for(Book, "before_insert")
+@event.listens_for(Book, "before_update")
+def normalize_book(mapper, connection, book):
+    for k,v in standardize.changes(book).items():
+        setattr(book,k,v)
 
 class Loan(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -172,6 +181,7 @@ def _scope_library(execute_state):
 @app.before_request
 def access_control():
     endpoint=request.endpoint or ""
+    if endpoint == "static": return
     open_endpoints={"login", "static", "viewer_catalog"}
     if session.get("user_id"):
         user=db.session.get(User,session["user_id"])
@@ -195,9 +205,9 @@ def inject_globals():
 @app.route("/")
 @require_admin
 def index():
-    all_books=Book.query.order_by(Book.id.desc()).all()
-    total=len(all_books)
-    active=[l for l in Loan.query.all() if l.return_date is None]
+    total=Book.query.count()
+    all_books=Book.query.order_by(Book.id.desc()).limit(5).all()
+    active=Loan.query.filter(Loan.return_date.is_(None)).all()
     overdue=[l for l in active if l.due_date and l.due_date < date.today()]
     recent=all_books[:5]
     people={}
@@ -243,6 +253,43 @@ def save_metadata(b):
     if b.acquisition not in ACQUISITIONS: b.acquisition = "Belirtilmemiş"
     b.donor = request.form.get("donor", "").strip()[:250] if b.acquisition == "Bağış" else ""
 
+def share_cover(book, explicit=False):
+    # Only within the currently authorized library; never merge inventory records.
+    isbn=metadata.isbn_norm(book.isbn or "")
+    def same(other):
+        oi=metadata.isbn_norm(other.isbn or "")
+        if isbn or oi:
+            return len(isbn) in (10,13) and len(oi) in (10,13) and isbn_equivalent(isbn,oi)
+        return bool(book.title and book.author and standardize.key(book.title)==standardize.key(other.title) and standardize.key(standardize.clean("author",book.author))==standardize.key(standardize.clean("author",other.author)) and all(standardize.key(getattr(book,k))==standardize.key(getattr(other,k)) for k in ("publisher","publication_year","edition")))
+    with db.session.no_autoflush:
+        peers=[x for x in Book.query.filter_by(library_id=book.library_id).all() if x is not book and same(x)]
+    if explicit and book.display_cover:
+        for x in peers:
+            x.cover_image=book.cover_image or ""; x.cover_url=book.cover_url or ""
+    elif not book.display_cover:
+        existing=next((x for x in peers if x.display_cover),None)
+        if existing:
+            book.cover_image=existing.cover_image or ""; book.cover_url=existing.cover_url or ""
+
+def manual_cover_changed():
+    return request.form.get("cover_dirty")=="1"
+
+@app.route("/metadata/standardize", methods=["GET","POST"])
+@require_admin
+def standardize_books():
+    rows=Book.query.filter_by(library_id=current_library_id()).order_by(Book.inventory_no).all()
+    changes=[(b,standardize.changes(b)) for b in rows]
+    changes=[(b,c) for b,c in changes if c]
+    if request.method=="POST":
+        if request.form.get("token") != session.pop("standardize_token",None): abort(400)
+        for b,c in changes:
+            if str(b.id) in request.form.getlist("ids"):
+                for k,v in c.items(): setattr(b,k,v)
+        db.session.commit(); flash("Seçilen kitap bilgileri standartlaştırıldı.","success")
+        return redirect(url_for("books"))
+    token=uuid.uuid4().hex; session["standardize_token"]=token
+    return render_template("standardize.html",changes=changes,token=token)
+
 @app.route("/book/<int:book_id>/detail")
 def book_detail(book_id):
     if current_role() not in ("viewer", "manager", "main_admin"): abort(403)
@@ -254,14 +301,14 @@ def book_detail(book_id):
 @require_admin
 def books():
     q=request.args.get("q","").strip(); shelf=request.args.get("shelf",""); origin=request.args.get("origin",""); status=request.args.get("status","")
-    query=Book.query
+    query=Book.query.options(selectinload(Book.loans))
     result, filters=catalog_filters(query.order_by(Book.id.asc()).all(), current_library_id())
     if origin: result=[b for b in result if b.origin==origin]
     if q:
         result=[b for b in result if matches_search(q, b.title, b.author, b.isbn, b.inventory_no)]
     if status=="loaned": result=[b for b in result if b.active_loan]
     elif status=="shelf": result=[b for b in result if not b.active_loan]
-    total=Book.query.count(); loaned=sum(1 for b in Book.query.all() if b.active_loan)
+    total=Book.query.count(); loaned=db.session.query(Loan.book_id).filter(Loan.return_date.is_(None)).distinct().count()
     return render_template("index.html",books=result,total=total,loaned=loaned,q=q,origin=origin,status=status,next_url=request.full_path,**filters)
 
 @app.route("/personnel")
@@ -310,7 +357,7 @@ def new_book():
             b=Book(library_id=current_library_id(),inventory_no=number,title=title,shelf=shelf.strip()[:40])
             for field in ("author","isbn","publisher","publication_year","page_count","origin","notes"):
                 setattr(b,field,request.form.get(field,"").strip())
-            save_metadata(b); db.session.add(b)
+            save_metadata(b); share_cover(b,manual_cover_changed()); db.session.add(b)
         try: db.session.commit()
         except IntegrityError:
             db.session.rollback(); flash("Envanter numarası çakıştı; hiçbir nüsha kaydedilmedi.","error"); return redirect(url_for("new_book"))
@@ -335,6 +382,7 @@ def edit_book(book_id):
             setattr(b,field,request.form.get(field,"").strip())
         b.shelf=request.form.get("shelf", "").strip()
         save_metadata(b)
+        if manual_cover_changed() and b.display_cover: share_cover(b,True)
         db.session.commit(); flash("Kitap güncellendi.","success"); return return_to_previous("books")
     return render_template("book_form.html",book=b,shelves=standard_shelves_for(b.library_id), acquisitions=ACQUISITIONS,next_url=request.args.get("next", url_for("books")))
 
@@ -420,6 +468,33 @@ def google_books_params(isbn):
     return params
 
 
+def isbn_equivalent(a,b):
+    def canonical(v):
+        v=metadata.isbn_norm(v or "")
+        if len(v)==10 and v[:9].isdigit():
+            if sum((10-i)*(10 if c=="X" else int(c)) for i,c in enumerate(v))%11: return v
+            stem="978"+v[:9]; return stem+str((-sum(int(c)*(1 if i%2==0 else 3) for i,c in enumerate(stem)))%10)
+        return v
+    return bool(a and b and canonical(a)==canonical(b))
+
+@lru_cache(maxsize=256)
+def cached_lookup(isbn,title,author,source,bucket):
+    return lookup_metadata(isbn,title,author,source=source)
+
+def complete_candidate(d):
+    if d.get("isbn") and missing_fields(d):
+        remote=cached_lookup(d["isbn"],d.get("title",""),d.get("author",""),"all",int(time.time()//120))
+        for k,v in remote.items():
+            if v and (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")): d[k]=v
+        d["sources"]=list(dict.fromkeys(d.get("sources",[])+remote.get("sources",[])))
+    for k in ("title","author","publisher","genre"):
+        if d.get(k): d[k]=standardize.clean(k,d[k])
+    d["missing"]=missing_fields(d)
+    return d
+
+def missing_fields(d):
+    return [k for k in ("publisher","page_count","publication_year","genre","origin","notes","cover_url") if (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")) and not (k=="cover_url" and d.get("cover_image"))]
+
 def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     from concurrent.futures import ThreadPoolExecutor
     isbn = metadata.isbn_norm(isbn)
@@ -458,9 +533,9 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
                 identifiers = v.get("industryIdentifiers", [])
                 ids = {x.get("identifier", "") for x in identifiers}
                 if fallback:
-                    if metadata.norm(v.get("title", "")) != metadata.norm(search_title) or metadata.norm(", ".join(v.get("authors", []))) != metadata.norm(search_author):
+                    if standardize.key(standardize.clean("title",v.get("title", ""))) != standardize.key(standardize.clean("title",search_title)) or standardize.key(standardize.clean("author",", ".join(v.get("authors", [])))) != standardize.key(standardize.clean("author",search_author)):
                         continue
-                elif isbn not in ids:
+                elif not any(isbn_equivalent(isbn,x) for x in ids):
                     continue
                 candidate = {
                     "notes": clean_book_description(v.get("description")),
@@ -473,12 +548,14 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
                     "genre": ", ".join(v.get("categories", []) or [])[:250],
                     "cover_url": (v.get("imageLinks", {}).get("thumbnail") or v.get("imageLinks", {}).get("smallThumbnail") or "").replace("http://", "https://", 1),
                 }
+                if fallback and not any(isbn_equivalent(isbn,x) for x in ids):
+                    candidate={k:v for k,v in candidate.items() if k in ("title","author","notes","genre")}
                 for key, value in candidate.items():
                     if value and not data.get(key):
                         data[key] = value
                 if any(candidate.values()):
                     sources.append("Google Books")
-                    if all(data.get(k) for k in ("notes", "genre")): break
+                    if all(data.get(k) for k in ("notes", "genre", "publisher", "page_count", "cover_url")): break
         except Exception as exc:
             if isinstance(exc, requests.HTTPError):
                 status = exc.response.status_code if exc.response is not None else None
@@ -542,10 +619,10 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
             for name,f in futures:
                 candidate,diagnostic=f.result(); merge(candidate,name); report.update(diagnostic)
     t=data.get("title") or title; a=data.get("author") or author
-    if source in ("fast","all","google") and t and a and not all(data.get(k) for k in ("notes","genre")) and not report.get("Google Books", "").startswith("Geçici"):
+    if source in ("fast","all","google") and t and a and not all(data.get(k) for k in ("notes","genre","publisher","page_count","cover_url")) and not report.get("Google Books", "").startswith("Geçici"):
         candidate, diagnostic=google(t,a,True)
         # Different editions: only work-level fields, never cover/pages/publisher.
-        merge({k:v for k,v in candidate.items() if k in ("notes","genre") or (not isbn and k in ("title","author"))},"Google Books")
+        merge(candidate,"Google Books")
         report["Google Books (ad/yazar)"]=diagnostic.get("Google Books","Sonuç yok")
     if source in ("all","wikidata") and not data.get("origin") and t and a:
         import wikidata_source
@@ -554,11 +631,13 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         report["Wikidata (alternatif ad)"]=title_status
         if origin: merge({"origin":origin},"Wikidata")
         report["Wikidata"]=status
-    if source in ("all","kitapyurdu") and not direct_url and not any(x in report.get("Kitapyurdu", "") for x in ("Erişim kısıtlı", "robots.txt erişime izin vermiyor")) and not all(data.get(k) for k in ("notes","genre")):
+    if source in ("all","kitapyurdu") and not direct_url and not any(x in report.get("Kitapyurdu", "") for x in ("Erişim kısıtlı", "robots.txt erişime izin vermiyor")) and not all(data.get(k) for k in ("notes","genre","publisher","page_count","cover_url")):
         t=data.get("title") or title; a=data.get("author") or author
         if isbn and t and a:
             retry={}; merge(metadata.retail(metadata.SITES[0],isbn,t,a,retry,search_text=t+' '+a),"Kitapyurdu")
             report["Kitapyurdu (ad/yazar)"]=retry.get("Kitapyurdu", "Sonuç yok")
+    for k in ("title","author","publisher","genre"):
+        if data.get(k): data[k]=standardize.clean(k,data[k])
     data.update(found=bool(data.get("title") or data.get("author") or data.get("notes") or data.get("origin") or data.get("genre")),sources=list(dict.fromkeys(sources)),diagnostics=report)
     return data
 
@@ -589,16 +668,16 @@ def title_candidates(title,author):
     for d in result:
         key=(norm(d["title"]),norm(d.get("author")),d.get("isbn") or "",d.get("publisher") or "")
         unique.setdefault(key,d)
-    return list(unique.values())[:30]
+    return [{**d,**{k:standardize.clean(k,d[k]) for k in ("title","author","publisher","genre") if d.get(k)}} for d in list(unique.values())[:30]]
 
 @app.route("/isbn/<isbn>")
 @require_admin
 def isbn_lookup(isbn):
     isbn=metadata.isbn_norm(isbn)
     for b in Book.query.filter_by(library_id=current_library_id()).all():
-        if len(isbn) in (10,13) and metadata.isbn_norm(b.isbn or "")==isbn: return jsonify(local_candidate(b))
-    d=lookup_metadata(isbn,source="all")
-    if d.get("title"): return jsonify(d)
+        if len(isbn) in (10,13) and isbn_equivalent(b.isbn,isbn): return jsonify(complete_candidate(local_candidate(b)))
+    d=cached_lookup(isbn,"","","all",int(time.time()//120))
+    if d.get("title"): return jsonify({**d,"missing":missing_fields(d)})
     title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
     return jsonify(found=False,candidates=title_candidates(title,author) if title else [],fallback=True)
 
@@ -627,26 +706,26 @@ def metadata_bulk():
     mode=payload.get("mode","missing"); source=payload.get("source","all")
     if mode not in ("missing","selected","all") or source not in ("all","kitapyurdu","google","openlibrary","wikidata"): abort(400)
     keys=("notes","genre","cover_url","publisher","publication_year","page_count","origin")
-    def empty(b,k): return not str(getattr(b,k) or "").strip() or (k=="origin" and b.origin=="Belirtilmemiş")
+    def empty(b,k): return (not str(getattr(b,k) or "").strip() or (k=="origin" and b.origin=="Belirtilmemiş")) and not (k=="cover_url" and b.cover_image)
     if payload.get("list"):
         rows=Book.query.filter_by(library_id=lid).all()
         selected=set(str(x) for x in payload.get("selected",[]))
         return jsonify(ids=[b.id for b in rows if (b.isbn or (b.title and b.author)) and (mode!="selected" or str(b.id) in selected) and (mode!="missing" or any(empty(b,k) for k in keys))])
     b=Book.query.filter_by(id=payload.get("id"),library_id=lid).first_or_404()
-    data=lookup_metadata(b.isbn or "", b.title, b.author, source=source)
+    data=cached_lookup(b.isbn or "", standardize.clean("title",b.title), standardize.clean("author",b.author), source,int(time.time()//120))
     fields=[]
     for k in keys:
         if (empty(b,k) or payload.get("overwrite") is True or k=="origin" or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
-            value=data[k]
+            value=standardize.clean(k,data[k]) if k=="genre" else data[k]
             if k=="origin" and value not in ("Yerli","Yabancı"): continue
             if k=="origin" and "Wikidata" in data.get("sources",[]) and not empty(b,k) and payload.get("overwrite") is not True: continue
             if k=="page_count":
                 try: value=int(value)
                 except (ValueError,TypeError): continue
                 if value<=0: continue
-            if str(getattr(b,k) or "")!=str(value): setattr(b,k,value); fields.append(k)
+            if str(getattr(b,k) or "")!=str(value): setattr(b,k,str(value)); fields.append(k)
     db.session.commit()
-    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,diagnostics=data.get("diagnostics",{}))
+    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,missing=[k for k in keys if empty(b,k)],diagnostics=data.get("diagnostics",{}))
 
 @app.route("/export")
 @require_admin
@@ -1002,6 +1081,8 @@ with app.app_context():
     db.session.commit()
     with db.engine.begin() as conn:
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_book_library_inventory ON book (library_id, inventory_no)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_loan_library_active ON loan (library_id, return_date, book_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_book_library_isbn ON book (library_id, isbn)"))
     # Ana yönetici ilk açılışta Render ortam değişkenlerinden oluşturulur; parola veritabanında hash saklanır.
     admin_name=os.environ.get("MAIN_ADMIN_USERNAME","").strip(); admin_pass=os.environ.get("MAIN_ADMIN_PASSWORD","")
     if admin_name and admin_pass and not User.query.filter_by(username=admin_name).first():
