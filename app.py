@@ -14,7 +14,7 @@ import requests
 import metadata
 import standardize
 import time
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, joinedload, defer
 from functools import lru_cache
 
 app = Flask(__name__)
@@ -28,6 +28,8 @@ app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:/
 if app.config["SQLALCHEMY_DATABASE_URI"].startswith("postgres://"):
     app.config["SQLALCHEMY_DATABASE_URI"] = app.config["SQLALCHEMY_DATABASE_URI"].replace("postgres://", "postgresql://", 1)
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+if not app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True, "pool_recycle": 300}
 db = SQLAlchemy(app)
 
 STANDARD_SHELVES = [f"{letter}{n}" for letter in "ABC" for n in range(1,6)]
@@ -189,7 +191,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test41 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test42 timing %s %.1f ms",request.endpoint,elapsed)
     return response
 
 @app.before_request
@@ -234,7 +236,7 @@ def index():
     recent_counts=dict(chosen)
     books_by_id={b.id:b for b in Book.query.filter(Book.id.in_(recent_counts)).all()}
     recent=[books_by_id[i] for i in recent_counts if i in books_by_id]
-    active=Loan.query.filter(Loan.return_date.is_(None)).all()
+    active=Loan.query.options(joinedload(Loan.book).defer(Book.cover_image)).filter(Loan.return_date.is_(None)).all()
     overdue=[l for l in active if l.due_date and l.due_date < date.today()]
     people={}
     for loan in active:
@@ -326,7 +328,10 @@ def book_cover(book_id):
     if not b.cover_image: abort(404)
     try: raw=base64.b64decode(b.cover_image.split(",",1)[1],validate=True)
     except (ValueError,IndexError): abort(404)
-    return send_file(io.BytesIO(raw),mimetype="image/jpeg",max_age=0)
+    import hashlib
+    response=send_file(io.BytesIO(raw),mimetype="image/jpeg",etag=hashlib.sha256(raw).hexdigest(),max_age=0)
+    response.cache_control.private=True
+    return response
 
 @app.route("/book/<int:book_id>/detail")
 def book_detail(book_id):
@@ -356,7 +361,7 @@ def books():
 def personnel():
     q=request.args.get("q","").strip()
     rows={}
-    for loan in Loan.query.order_by(Loan.loan_date.desc()).all():
+    for loan in Loan.query.options(joinedload(Loan.book).defer(Book.cover_image)).order_by(Loan.loan_date.desc()).all():
         key=loan.rank+"|"+loan.full_name
         if q and q.lower() not in (loan.rank+" "+loan.full_name).lower(): continue
         if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date,"id":loan.id}
@@ -367,7 +372,7 @@ def personnel():
 @app.route("/reports")
 @require_admin
 def reports():
-    all_books=Book.query.all(); all_loans=Loan.query.all()
+    all_books=db.session.query(Book.origin).all(); all_loans=Loan.query.all()
     active=[l for l in all_loans if l.return_date is None]
     overdue=[l for l in active if l.due_date and l.due_date < date.today()]
     return render_template("reports.html",total=len(all_books),active=len(active),returned=sum(1 for l in all_loans if l.return_date),overdue=len(overdue),local=sum(1 for b in all_books if b.origin=="Yerli"),foreign=sum(1 for b in all_books if b.origin=="Yabancı"))
@@ -481,7 +486,7 @@ def loans():
     q=request.args.get("q","").strip()
     status=request.args.get("status","active")
     if status not in ("all", "active", "overdue", "returned"): status="active"
-    query=Loan.query.join(Book)
+    query=Loan.query.join(Book).options(joinedload(Loan.book).defer(Book.cover_image))
     if status=="active": query=query.filter(Loan.return_date.is_(None))
     elif status=="returned": query=query.filter(Loan.return_date.isnot(None))
     elif status=="overdue": query=query.filter(Loan.return_date.is_(None), Loan.due_date < date.today())
@@ -974,7 +979,7 @@ def logout():
 def viewer_catalog():
     if session.get("role") != "viewer": return redirect(url_for("login"))
     q=request.args.get("q","").strip()
-    query=Book.query.join(Library, Book.library_id==Library.id)
+    query=Book.query.join(Library, Book.library_id==Library.id).options(selectinload(Book.loans),joinedload(Book.library))
     tab=request.args.get("library",type=int)
     if tab: query=query.filter(Book.library_id==tab)
     rows=query.order_by(Library.id,Book.title).all()

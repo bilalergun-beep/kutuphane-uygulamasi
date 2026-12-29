@@ -5,6 +5,8 @@ def key(s):
 ALIASES={key(x):'Ahmet Mithat Efendi' for x in ['Ahmed Midhat Efendi','Ahmed Midhat (Ahmet Mithat) Efendi','Ahmet Mithat Efendi','Ahmet Midhat Efendi']}
 TITLE_ALIASES={key(x):y for x,y in [('Üss-i İnkılap','Üss-i İnkılap'),('Ussi Inklap','Üss-i İnkılap'),('Felatun Bey ile Rakım Efendi','Felatun Bey ile Rakım Efendi'),('Savas ve Baris','Savaş ve Barış'),('Suc ve Ceza','Suç ve Ceza')]}
 PUBLISHER_ALIASES={key('Dergah Yayinlari'):'Dergâh Yayınları'}
+TITLE_ALIASES[key("Hendeklerdeki Ihanet")]= "Hendeklerdeki İhanet"
+TR_WORDS={key(w):w for w in ("İhanet","İstanbul","İnsan","İnkılap","İnanç","İlim","İletişim","İktisat","İstiklal","İstihbarat","Yayınları","Türkiye","Türkçe","Öğretim","Çocuk","Şehir","Günlük","Kültür")}
 CONNECT={'ve','ile','veya','yahut','ya','da','de','ki','ama','fakat','ancak'}
 def casing(s):
     def word(m):
@@ -25,6 +27,8 @@ def clean(field,value):
     if field=='genre':
         import metadata
         return metadata.category(s) or casing(s)
+    if field in ("title","publisher") and any(c in s for c in "çğıöşüÇĞİÖŞÜ"):
+        s=re.sub(r"[^\W\d_]+",lambda m: TR_WORDS.get(key(m.group()),m.group()),s)
     return casing(s) if field in ('title','author','publisher') else s
 FIELDS=('title','author','publisher','genre','isbn','shelf')
 def changes(book):
