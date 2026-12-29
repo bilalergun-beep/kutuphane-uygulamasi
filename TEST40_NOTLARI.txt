@@ -1,0 +1,4 @@
+Test40: başlık/checkbox hizalama, kopya ekleme, aynı ISBN değişen ortak alanları eşitleme, yerel sonuç ön gösterimi, Google Books baskı detay sorgusu, mevcut liste ad standardizasyonu, kapakları ayrı HTTP isteğiyle yükleme ve Server-Timing ölçümü.
+Mevcut kayıtların kalıcı ad düzeltmesi için Ayarlar > Kitap Bilgilerini Standartlaştır, önizleme ve onay.
+Canlı PostgreSQL ve API testi yapılmadı; Flask-SQLAlchemy bu ortamda kurulu değil. Alternatif katalog entegrasyonu tamamlanmadı. Yedek alın.
+Tüm mevcut veri tablolarında ortak başlık ve hücre hizası, Türkçe doğal sıralama ve tarih sıralaması; seçim ve işlem sütunları sıralanmaz. Ana sayfa son eklenen kitaplarda yüklenen veya bağlantılı kapaklar gösterilir. Mobil envanter sıralaması korunur.

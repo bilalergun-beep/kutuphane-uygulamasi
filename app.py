@@ -179,6 +179,20 @@ def _scope_library(execute_state):
         with_loader_criteria(Loan, lambda cls: cls.library_id == lid, include_aliases=True))
 
 @app.before_request
+def start_timer():
+    from flask import g
+    g.started_at=time.perf_counter()
+
+@app.after_request
+def response_timer(response):
+    from flask import g
+    if hasattr(g,"started_at"):
+        elapsed=(time.perf_counter()-g.started_at)*1000
+        response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
+        if request.endpoint != "static": app.logger.warning("Test40 timing %s %.1f ms",request.endpoint,elapsed)
+    return response
+
+@app.before_request
 def access_control():
     endpoint=request.endpoint or ""
     if endpoint == "static": return
@@ -253,23 +267,25 @@ def save_metadata(b):
     if b.acquisition not in ACQUISITIONS: b.acquisition = "Belirtilmemiş"
     b.donor = request.form.get("donor", "").strip()[:250] if b.acquisition == "Bağış" else ""
 
-def share_cover(book, explicit=False):
-    # Only within the currently authorized library; never merge inventory records.
+SHARED_FIELDS = ("title","author","publisher","publication_year","edition","language","page_count","origin","genre","notes","cover_url","cover_image")
+def isbn_peers(book):
     isbn=metadata.isbn_norm(book.isbn or "")
-    def same(other):
-        oi=metadata.isbn_norm(other.isbn or "")
-        if isbn or oi:
-            return len(isbn) in (10,13) and len(oi) in (10,13) and isbn_equivalent(isbn,oi)
-        return bool(book.title and book.author and standardize.key(book.title)==standardize.key(other.title) and standardize.key(standardize.clean("author",book.author))==standardize.key(standardize.clean("author",other.author)) and all(standardize.key(getattr(book,k))==standardize.key(getattr(other,k)) for k in ("publisher","publication_year","edition")))
+    if len(isbn) not in (10,13): return []
     with db.session.no_autoflush:
-        peers=[x for x in Book.query.filter_by(library_id=book.library_id).all() if x is not book and same(x)]
-    if explicit and book.display_cover:
-        for x in peers:
-            x.cover_image=book.cover_image or ""; x.cover_url=book.cover_url or ""
-    elif not book.display_cover:
-        existing=next((x for x in peers if x.display_cover),None)
-        if existing:
-            book.cover_image=existing.cover_image or ""; book.cover_url=existing.cover_url or ""
+        rows=Book.query.filter_by(library_id=book.library_id).filter(Book.isbn.isnot(None),Book.isbn!="").all()
+    return [x for x in rows if x is not book and isbn_equivalent(x.isbn,isbn)]
+
+def share_fields(book, fields):
+    peers=isbn_peers(book)
+    for x in peers:
+        for k in fields: setattr(x,k,getattr(book,k))
+    return len(peers)
+
+def share_cover(book, explicit=False):
+    if explicit: return share_fields(book,("cover_image","cover_url"))
+    if not book.display_cover:
+        existing=next((x for x in isbn_peers(book) if x.display_cover),None)
+        if existing: book.cover_image=existing.cover_image or ""; book.cover_url=existing.cover_url or ""
 
 def manual_cover_changed():
     return request.form.get("cover_dirty")=="1"
@@ -285,10 +301,20 @@ def standardize_books():
         for b,c in changes:
             if str(b.id) in request.form.getlist("ids"):
                 for k,v in c.items(): setattr(b,k,v)
+                share_fields(b,[k for k in c if k in SHARED_FIELDS])
         db.session.commit(); flash("Seçilen kitap bilgileri standartlaştırıldı.","success")
         return redirect(url_for("books"))
     token=uuid.uuid4().hex; session["standardize_token"]=token
     return render_template("standardize.html",changes=changes,token=token)
+
+@app.route("/book/<int:book_id>/cover")
+def book_cover(book_id):
+    if current_role() not in ("viewer","manager","main_admin"): abort(403)
+    b=Book.query.get_or_404(book_id)
+    if not b.cover_image: abort(404)
+    try: raw=base64.b64decode(b.cover_image.split(",",1)[1],validate=True)
+    except (ValueError,IndexError): abort(404)
+    return send_file(io.BytesIO(raw),mimetype="image/jpeg",max_age=0)
 
 @app.route("/book/<int:book_id>/detail")
 def book_detail(book_id):
@@ -296,6 +322,8 @@ def book_detail(book_id):
     if current_role() != "viewer" and current_library_id() not in session.get("library_ids", []): abort(403)
     b = Book.query.get_or_404(book_id)
     return render_template("book_detail.html", b=b)
+
+app.jinja_env.filters["bookclean"] = lambda value, field: standardize.clean(field,value)
 
 @app.route("/books")
 @require_admin
@@ -363,7 +391,8 @@ def new_book():
             db.session.rollback(); flash("Envanter numarası çakıştı; hiçbir nüsha kaydedilmedi.","error"); return redirect(url_for("new_book"))
         flash(f"{len(nums)} nüsha kaydedildi.","success")
         return return_to_previous("books")
-    return render_template("book_form.html",book=None,shelves=standard_shelves_for(current_library_id()), acquisitions=ACQUISITIONS,suggested_inventory_no=next_inventory_no(current_library_id()),next_url=request.args.get("next", url_for("books")))
+    source_book=Book.query.filter_by(id=request.args.get("copy",type=int),library_id=current_library_id()).first() if request.args.get("copy") else None
+    return render_template("book_form.html",book=None,source_book=source_book,shelves=standard_shelves_for(current_library_id()), acquisitions=ACQUISITIONS,suggested_inventory_no=next_inventory_no(current_library_id()),next_url=request.args.get("next", url_for("books")))
 
 @app.route("/book/<int:book_id>/edit",methods=["GET","POST"])
 @require_admin
@@ -377,12 +406,15 @@ def edit_book(book_id):
         conflict=Book.query.filter(Book.library_id==b.library_id,Book.inventory_no==new_inventory,Book.id!=b.id).first()
         if new_inventory < 1 or conflict:
             flash("Bu envanter numarası bu kütüphanede zaten kullanılıyor veya geçersiz.","error"); return redirect(url_for("edit_book",book_id=b.id, next=request.form.get("next", url_for("books"))))
+        before={k:getattr(b,k) for k in SHARED_FIELDS}
         b.inventory_no=new_inventory
         for field in ["title","author","isbn","publisher","publication_year","page_count","origin","notes"]:
             setattr(b,field,request.form.get(field,"").strip())
         b.shelf=request.form.get("shelf", "").strip()
         save_metadata(b)
-        if manual_cover_changed() and b.display_cover: share_cover(b,True)
+        changed=[k for k in SHARED_FIELDS if getattr(b,k)!=before[k]]
+        if manual_cover_changed(): changed=list(set(changed)|{"cover_url","cover_image"})
+        share_fields(b, changed)
         db.session.commit(); flash("Kitap güncellendi.","success"); return return_to_previous("books")
     return render_template("book_form.html",book=b,shelves=standard_shelves_for(b.library_id), acquisitions=ACQUISITIONS,next_url=request.args.get("next", url_for("books")))
 
@@ -636,6 +668,19 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         if isbn and t and a:
             retry={}; merge(metadata.retail(metadata.SITES[0],isbn,t,a,retry,search_text=t+' '+a),"Kitapyurdu")
             report["Kitapyurdu (ad/yazar)"]=retry.get("Kitapyurdu", "Sonuç yok")
+    if isbn and source in ("all","google") and not all(data.get(k) for k in ("publisher","page_count")):
+        try:
+            r=requests.get("https://www.googleapis.com/books/v1/volumes",params={**google_books_params(isbn),"maxResults":20},timeout=(2,4)); r.raise_for_status()
+            for item in r.json().get("items",[]):
+                v=item.get("volumeInfo",{})
+                if not any(isbn_equivalent(isbn,x.get("identifier","")) for x in v.get("industryIdentifiers",[])): continue
+                detail=requests.get("https://www.googleapis.com/books/v1/volumes/"+str(item["id"]),params={k:v for k,v in google_books_params(isbn).items() if k=="key"},timeout=(2,4)); detail.raise_for_status()
+                v=detail.json().get("volumeInfo",{})
+                if any(isbn_equivalent(isbn,x.get("identifier","")) for x in v.get("industryIdentifiers",[])):
+                    merge({"publisher":v.get("publisher",""),"page_count":str(v.get("pageCount") or "")},"Google Books (baskı detayı)")
+                if all(data.get(k) for k in ("publisher","page_count")): break
+            report["Google Books (baskı detayı)"]="Yayınevi: "+str(data.get("publisher") or "yok")+"; Sayfa: "+str(data.get("page_count") or "yok")
+        except (requests.RequestException,ValueError,KeyError) as exc: report["Google Books (baskı detayı)"]=str(exc)[:180]
     for k in ("title","author","publisher","genre"):
         if data.get(k): data[k]=standardize.clean(k,data[k])
     data.update(found=bool(data.get("title") or data.get("author") or data.get("notes") or data.get("origin") or data.get("genre")),sources=list(dict.fromkeys(sources)),diagnostics=report)
@@ -675,7 +720,13 @@ def title_candidates(title,author):
 def isbn_lookup(isbn):
     isbn=metadata.isbn_norm(isbn)
     for b in Book.query.filter_by(library_id=current_library_id()).all():
-        if len(isbn) in (10,13) and isbn_equivalent(b.isbn,isbn): return jsonify(complete_candidate(local_candidate(b)))
+        if len(isbn) in (10,13) and isbn_equivalent(b.isbn,isbn):
+            d=local_candidate(b)
+            for peer in isbn_peers(b):
+                for k,v in local_candidate(peer).items():
+                    if k in SHARED_FIELDS and v and (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")): d[k]=v
+            return jsonify({**d,"missing":missing_fields(d),"local":True}) if request.args.get("local_only")=="1" else jsonify(complete_candidate(d))
+    if request.args.get("local_only")=="1": return jsonify(found=False)
     d=cached_lookup(isbn,"","","all",int(time.time()//120))
     if d.get("title"): return jsonify({**d,"missing":missing_fields(d)})
     title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
@@ -714,6 +765,12 @@ def metadata_bulk():
     b=Book.query.filter_by(id=payload.get("id"),library_id=lid).first_or_404()
     data=cached_lookup(b.isbn or "", standardize.clean("title",b.title), standardize.clean("author",b.author), source,int(time.time()//120))
     fields=[]
+    for peer in isbn_peers(b):
+        for k in keys:
+            if empty(b,k) and not empty(peer,k) and getattr(peer,k):
+                setattr(b,k,getattr(peer,k)); fields.append(k)
+        if not b.display_cover and peer.display_cover:
+            b.cover_image=peer.cover_image or ""; b.cover_url=peer.cover_url or ""; fields.extend(["cover_image","cover_url"])
     for k in keys:
         if (empty(b,k) or payload.get("overwrite") is True or k=="origin" or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
             value=standardize.clean(k,data[k]) if k=="genre" else data[k]
@@ -724,6 +781,7 @@ def metadata_bulk():
                 except (ValueError,TypeError): continue
                 if value<=0: continue
             if str(getattr(b,k) or "")!=str(value): setattr(b,k,str(value)); fields.append(k)
+    if fields: share_fields(b, tuple(set(fields)))
     db.session.commit()
     return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,missing=[k for k in keys if empty(b,k)],diagnostics=data.get("diagnostics",{}))
 
