@@ -379,7 +379,9 @@ def personnel():
         if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date,"id":loan.id}
         rows[key]["history"]+=1
         if loan.return_date is None: rows[key]["active"].append(loan)
-    return render_template("personnel.html",people=sorted(rows.values(),key=lambda x:x["name"]),q=q)
+    people=sorted(rows.values(),key=lambda x:normalize_search(x["name"]))
+    count=len(people); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get('page',1,type=int)))
+    return render_template("personnel.html",people=people,page_people=people[(page-1)*20:page*20],q=q,count=count,page=page,pages=pages)
 
 @app.route("/reports")
 @require_admin
@@ -855,6 +857,20 @@ def export_loans():
           "Ödünçte" if not l.return_date else "İade edildi"])
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return send_file(out,as_attachment=True,download_name="odunc_iade_gecmisi.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+@app.route("/export/personnel")
+@require_admin
+def export_personnel():
+    rows={}
+    for l in Loan.query.filter_by(library_id=current_library_id()).order_by(Loan.loan_date.desc()).all():
+        key=(l.rank or "",l.full_name)
+        row=rows.setdefault(key,[key[0],key[1],0,0,l.loan_date.isoformat()])
+        row[2]+=int(l.return_date is None); row[3]+=1
+    wb=Workbook(); ws=wb.active; ws.title="Personel"
+    ws.append(["Rütbe","Ad Soyad","Üzerindeki Kitap","Toplam İşlem","Son İşlem"])
+    for row in sorted(rows.values(),key=lambda x:normalize_search(x[1])): ws.append(row)
+    out=io.BytesIO(); wb.save(out); out.seek(0)
+    return send_file(out,as_attachment=True,download_name="personel_durumu.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 @app.route("/import",methods=["GET","POST"])
 @require_admin

@@ -1,0 +1,1 @@
+Test46: Test45 tabanında masaüstü sol menü, köşe logosu, 18/12/14 px başlıklar ve sarı sistem adı; ayrı Excel düğmeleri, personel tablosu ve sayfalama, ödünç özet satırı. Canlı PostgreSQL/tarayıcı testi yapılmadı. Önceki sürümdeki kalıcı seçim ve yazar menşei önbelleği tamamlanmadı.
