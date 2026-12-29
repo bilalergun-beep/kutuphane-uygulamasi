@@ -456,8 +456,8 @@ def new_loan(book_id):
         pbik=""
         rank=request.form.get("rank","").strip()
         name=request.form.get("full_name","").strip()
-        if not all([rank,name]):
-            flash("Rütbe ve ad soyad zorunludur.","error")
+        if not name:
+            flash("Ad soyad zorunludur.","error")
         else:
             due=request.form.get("due_date") or None
             loan=Loan(book_id=b.id,library_id=b.library_id,pbik="",rank=rank,full_name=name,
@@ -490,13 +490,27 @@ def loans():
     if status=="active": query=query.filter(Loan.return_date.is_(None))
     elif status=="returned": query=query.filter(Loan.return_date.isnot(None))
     elif status=="overdue": query=query.filter(Loan.return_date.is_(None), Loan.due_date < date.today())
-    results=query.order_by(Loan.loan_date.desc()).all()
-    if q: results=[l for l in results if matches_search(q, l.full_name, l.rank, l.book.title, l.book.author, l.book.isbn, l.book.inventory_no)]
     today=date.today()
-    overdue_count=sum(1 for l in results if l.return_date is None and l.due_date and l.due_date < today)
-    due_today_count=sum(1 for l in results if l.return_date is None and l.due_date == today)
-    return render_template("loans.html",loans=results,q=q,status=status,next_url=request.full_path,
-        today=today,overdue_count=overdue_count,due_today_count=due_today_count)
+    base=Loan.query
+    active_count=base.filter(Loan.return_date.is_(None)).count()
+    overdue_count=base.filter(Loan.return_date.is_(None),Loan.due_date<today).count()
+    returned_count=base.filter(Loan.return_date.isnot(None)).count()
+    if q:
+        # Turkish-normalized matching across all pages; only load full rows for selected page.
+        matches=[r.id for r in query.enable_eagerloads(False).with_entities(Loan.id,Loan.full_name,Loan.rank,Book.title,Book.author,Book.isbn,Book.inventory_no).all() if matches_search(q,*r[1:])]
+        query=query.filter(Loan.id.in_(matches))
+    count=query.count(); pages=max(1,(count+19)//20)
+    page=max(1,min(pages,request.args.get('page',1,type=int)))
+    results=query.order_by(Loan.loan_date.desc(),Loan.id.desc()).offset((page-1)*20).limit(20).all()
+    return render_template('loans.html',loans=results,q=q,status=status,next_url=request.full_path,today=today,active_count=active_count,overdue_count=overdue_count,returned_count=returned_count,page=page,pages=pages)
+
+@app.route('/loan/select')
+@require_admin
+def select_loan():
+    q=request.args.get('q','').strip()
+    rows=Book.query.options(defer(Book.cover_image)).filter(~Book.loans.any(Loan.return_date.is_(None))).order_by(Book.title).all()
+    if q: rows=[b for b in rows if matches_search(q,b.title,b.author,b.inventory_no)]
+    return render_template('loan_select.html',books=rows[:100],q=q)
 
 def clean_book_description(value):
     if isinstance(value, dict):
@@ -544,23 +558,6 @@ def complete_candidate(d):
 def missing_fields(d):
     return [k for k in ("publisher","page_count","publication_year","genre","origin","notes","cover_url") if (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")) and not (k=="cover_url" and d.get("cover_image"))]
 
-def resolve_author_origin(author):
-    import wikidata_source
-    key=metadata.norm(standardize.clean("author",author or ""))
-    if not key: return "", "Yazar eksik"
-    # Existing library records act as a persistent author dictionary; conflicts are not guessed.
-    if has_request_context():
-        rows=db.session.query(Book.author,Book.origin).filter(Book.library_id==current_library_id(),Book.origin.in_(("Yerli","Yabancı"))).distinct().all()
-        known={o for a,o in rows if metadata.norm(standardize.clean("author",a or ""))==key}
-        if len(known)==1: return next(iter(known)), "Mevcut envanter: yazar"
-        if len(known)>1: return "", "Envanterde çelişkili yazar bilgisi"
-    return cached_author_origin(author,int(time.time()//3600))
-
-@lru_cache(maxsize=2048)
-def cached_author_origin(author,bucket):
-    import wikidata_source
-    return wikidata_source.author_origin(author)
-
 def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     from concurrent.futures import ThreadPoolExecutor
     isbn = metadata.isbn_norm(isbn)
@@ -569,6 +566,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     def merge(candidate, name):
         candidate=dict(candidate)
         if candidate.get("genre"): candidate["genre"]=str(candidate["genre"]).strip()[:250]
+        if name!="Wikidata": candidate.pop("origin",None)
         if name=="Kitapyurdu" and candidate.get("genre"):
             candidate["genre"]=metadata.clean_category(candidate["genre"]); data.pop("genre",None)
         added=False
@@ -690,12 +688,13 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
         # Different editions: only work-level fields, never cover/pages/publisher.
         merge(candidate,"Google Books")
         report["Google Books (ad/yazar)"]=diagnostic.get("Google Books","Sonuç yok")
-    if source in ("all","fast","wikidata") and a:
-        origin,status=resolve_author_origin(a)
-        report["Wikidata (yazar)"]=status
-        if origin:
-            data["origin"]=origin
-            sources.append("Wikidata" if status.startswith("Wikidata") else "Mevcut envanter (yazar)")
+    if source in ("all","wikidata") and not data.get("origin") and t and a:
+        import wikidata_source
+        alternate_titles, title_status=wikidata_source.catalog_titles(isbn,a,t)
+        origin, status=wikidata_source.lookup(t,a,isbn,alternate_titles)
+        report["Wikidata (alternatif ad)"]=title_status
+        if origin: merge({"origin":origin},"Wikidata")
+        report["Wikidata"]=status
     if source in ("all","kitapyurdu") and not direct_url and not any(x in report.get("Kitapyurdu", "") for x in ("Erişim kısıtlı", "robots.txt erişime izin vermiyor")) and not all(data.get(k) for k in ("notes","genre","publisher","page_count","cover_url")):
         t=data.get("title") or title; a=data.get("author") or author
         if isbn and t and a:
@@ -763,7 +762,7 @@ def isbn_lookup(isbn):
     d=cached_lookup(isbn,"","","all",int(time.time()//120))
     if d.get("title"): return jsonify({**d,"missing":missing_fields(d)})
     title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
-    return jsonify(found=False,candidates=title_candidates(title,author) if title else [],fallback=True)
+    return jsonify(found=False,candidates=[],fallback=True,diagnostics=d.get("diagnostics",{}))
 
 @app.route("/metadata/search")
 @require_admin
@@ -777,8 +776,8 @@ def metadata_search():
 def metadata_origin():
     import wikidata_source
     t=request.args.get("title","")[:300]; a=request.args.get("author","")[:250]
-    if not a: return jsonify(origin="")
-    origin,status=resolve_author_origin(a); return jsonify(origin=origin,status=status)
+    if not t or not a: return jsonify(origin="")
+    origin,status=wikidata_source.lookup(t,a,request.args.get("isbn","")[:30]); return jsonify(origin=origin,status=status)
 
 @app.route("/metadata/bulk", methods=["POST"])
 @require_admin
@@ -805,7 +804,7 @@ def metadata_bulk():
         if not b.display_cover and peer.display_cover:
             b.cover_image=peer.cover_image or ""; b.cover_url=peer.cover_url or ""; fields.extend(["cover_image","cover_url"])
     for k in keys:
-        if (empty(b,k) or payload.get("overwrite") is True or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
+        if (empty(b,k) or payload.get("overwrite") is True or k=="origin" or (k=="genre" and metadata.clean_category(b.genre or "")==data.get(k))) and data.get(k):
             value=standardize.clean(k,data[k]) if k=="genre" else data[k]
             if k=="origin" and value not in ("Yerli","Yabancı"): continue
             if k=="origin" and "Wikidata" in data.get("sources",[]) and not empty(b,k) and payload.get("overwrite") is not True: continue
@@ -816,7 +815,7 @@ def metadata_bulk():
             if str(getattr(b,k) or "")!=str(value): setattr(b,k,str(value)); fields.append(k)
     if fields: share_fields(b, tuple(set(fields)))
     db.session.commit()
-    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,missing=[k for k in keys if empty(b,k)],diagnostics=data.get("diagnostics",{}),origin=b.origin)
+    return jsonify(fields=fields,sources=data.get("sources",[]),title=b.title,missing=[k for k in keys if empty(b,k)],diagnostics=data.get("diagnostics",{}))
 
 @app.route("/export")
 @require_admin
@@ -1127,7 +1126,7 @@ def delete_selected(kind):
             if l.return_date: db.session.delete(l)
     else: abort(404)
     db.session.commit(); flash("Silinebilir seçili kayıtlar silindi. Aktif ödünç kayıtları korundu.","success")
-    return redirect(url_for(kind))
+    return return_to_previous(kind)
 
 with app.app_context():
     db.create_all()

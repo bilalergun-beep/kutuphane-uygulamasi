@@ -1,1 +1,4 @@
-Test43: unified header, compact mobile inventory, author citizenship lookup and library-based reuse. Live tests pending.
+Test43 — Test42 kaynakları üzerine.
+Dört ana menü, yönetim paneli, kompakt mobil tablolar, ödünçte 20 kayıtlık sayfalama, otomatik arama, ISBN ve ad araması ayrımı, beşli aday listesi, ISBN koruma, silme onayı, isteğe bağlı rütbe.
+Test37 ve Test42 üst panel CSS renkleri aynı bulundu; mevcut renk korunmuştur.
+Python ve JavaScript sözdizimi ve Jinja şablon ayrıştırması kontrol edildi. Flask-SQLAlchemy ortamda kurulu olmadığından çalışma zamanı, PostgreSQL, canlı API ve mobil tarayıcı testleri yapılmadı. Envanter/personel sunucu sayfalaması ve kapsamlı performans ölçümü bu pakette tamamlanmadı. Menşei için mevcut Wikidata yolu kullanılır; kalıcı yazar önbelleği eklenmedi.
