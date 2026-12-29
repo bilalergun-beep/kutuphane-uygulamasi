@@ -8,6 +8,9 @@ TITLE_ALIASES={key(x):y for x,y in [('Üss-i İnkılap','Üss-i İnkılap'),('Us
 PUBLISHER_ALIASES={key('Dergah Yayinlari'):'Dergâh Yayınları',key('Can Yayinlari'):'Can Yayınları',key('Yapi Kredi Yayinlari'):'Yapı Kredi Yayınları'}
 TITLE_ALIASES[key("Hendeklerdeki Ihanet")]= "Hendeklerdeki İhanet"
 TR_WORDS={key(w):w for w in ("İhanet","İstanbul","İnsan","İnkılap","İnanç","İlim","İletişim","İktisat","İstiklal","İstihbarat","Yayınları","Türkiye","Türkçe","Öğretim","Çocuk","Şehir","Günlük","Kültür")}
+TR_WORDS.update({key(w):w for w in ("Alışkanlıklar","Küçük","Değişiklikler","Sonuçlar","Çıkartmalı","Parıltılı","Kızı")})
+TITLE_ALIASES[key("Atomik Aliskanliklar - Kücük Degis iklikler Büyük Sonuclar") ]="Atomik Alışkanlıklar - Küçük Değişiklikler Büyük Sonuçlar"
+ALIASES[key("Collective")]="Kolektif"
 CONNECT={'ve','ile','veya','yahut','ya','da','de','ki','ama','fakat','ancak'}
 def casing(s):
     def word(m):
@@ -19,6 +22,7 @@ def casing(s):
 def clean(field,value):
     s=' '.join(str(value or '').split())
     if field=='title':
+        s=re.sub(r'\s*;\s*Roman\s*\[Yazan\].*$', '', s, flags=re.I)
         s=re.sub(r'\s+[-–|]\s+(?:Türk Edebiyatı|Dünya Edebiyatı|Kitap Satın Al)$','',s,flags=re.I)
     if field=='title' and key(s) in TITLE_ALIASES:return TITLE_ALIASES[key(s)]
     if field=='publisher' and key(s) in PUBLISHER_ALIASES:return PUBLISHER_ALIASES[key(s)]
@@ -29,7 +33,7 @@ def clean(field,value):
     if field=='genre':
         import metadata
         return metadata.category(s) or casing(s)
-    if field in ("title","publisher") and any(c in s for c in "çğıöşüÇĞİÖŞÜ"):
+    if field in ("title","publisher") and (any(c in s for c in "çğıöşüÇĞİÖŞÜ") or field=="title"):
         s=re.sub(r"[^\W\d_]+",lambda m: TR_WORDS.get(key(m.group()),m.group()),s)
     return casing(s) if field in ('title','author','publisher') else s
 FIELDS=('title','author','publisher','genre','isbn','shelf')

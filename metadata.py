@@ -280,3 +280,17 @@ def title_retail_candidates(title,author,report):
             except Exception as e: errors.append(type(e).__name__+': '+str(e)[:120]);break
     report[name]=str(len(rows))+' sonuç'+('; erişim hatası: '+errors[-1] if errors else '')
     return rows[:30]
+
+
+def serper_isbn(isbn,report):
+    import os
+    try:
+        r=requests.post('https://google.serper.dev/search',headers={'X-API-KEY':os.environ['SERPER_API_KEY']},json={'q':'site:kitapyurdu.com/kitap/ '+isbn,'gl':'tr','hl':'tr'},timeout=6)
+        r.raise_for_status()
+        for item in r.json().get('organic',[])[:3]:
+            url=item.get('link',''); u=urlparse(url)
+            if u.scheme!='https' or u.hostname!=urlparse(SITES[0][1]).hostname or not u.path.startswith('/kitap/'): continue
+            d=retail(SITES[0],isbn,report=report,direct_url=url)
+            if d: return d
+    except Exception as e: report['Serper ISBN']=str(e)[:120]
+    return {}

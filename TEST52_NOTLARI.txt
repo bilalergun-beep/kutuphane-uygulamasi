@@ -1,0 +1,1 @@
+Test52: Enter ile arama, açık kaydetme, seçilen ISBN için eksik metadata ve kapak sorgusu, başlık eşleşmesi ve yazım düzeltmeleri. Canlı kaynaklar test edilmedi.
