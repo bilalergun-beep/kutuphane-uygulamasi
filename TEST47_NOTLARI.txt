@@ -1,0 +1,1 @@
+Test47: mobil ortak tablo, sayfalama, filtre ve başlık düzeni; şeffaf logo. Masaüstü yerleşimi korunur.
