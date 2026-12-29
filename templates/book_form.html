@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block content %}{% set copying = source_book is defined and source_book %}{% if copying %}{% set book = source_book %}{% endif %}
-<h1>{{"Kitabı düzenle" if book and not copying else "Yeni kitap ekle"}}</h1>
-<form method="post" class="form-card"><input type="hidden" name="next" value="{{next_url}}">
+<div class="page-heading"><h1>{{"Kitabı Düzenle" if book and not copying else "Yeni Kitap Ekle"}}</h1></div>
+<form method="post" class="form-card book-form53"><input type="hidden" name="next" value="{{next_url}}">
   <div class="scanbox scanbox-tools">
     <div><b>ISBN veya kitap adıyla bilgileri doldur</b><p>Barkodu okutabilir veya ISBN numarasını elle yazabilirsin.</p></div>
     <div class="scan-actions">
@@ -11,11 +11,11 @@
   <div class="camera-actions hidden" id="cameraActions"><button type="button" class="btn secondary" id="stopCameraButton">Kamerayı kapat</button></div>
   <p id="scanStatus" class="muted" aria-live="polite"></p>
   <div class="grid">
-    <label>Envanter numarası *<input name="inventory_no" type="number" min="1" step="1" required value="{{book.inventory_no if book and not copying else suggested_inventory_no}}"><small>Önerilen en küçük boş numaradır; istersen elle değiştirebilirsin. Bu kütüphanede benzersiz olmalıdır.</small></label>
-    <label>ISBN<input id="isbn" name="isbn" inputmode="numeric" value="{{book.isbn if book else ''}}"><button type="button" class="small btn secondary" id="lookupButton">Kitap bilgilerini getir</button></label>
+    <label>Envanter numarası *<input name="inventory_no" type="number" min="1" step="1" required value="{{book.inventory_no if book and not copying else suggested_inventory_no}}"><small>Önerilen ilk boş numara. Değiştirilebilir.</small></label>
+    <label>ISBN<input id="isbn" name="isbn" inputmode="numeric" value="{{book.isbn if book else ''}}"></label>
     <label>Kitap adı *<input id="title" name="title" required value="{{book.title if book else ''}}"></label>
     <label>Yazar<input id="author" name="author" value="{{book.author if book else ''}}"></label>
-    <div class="wide lookup-tools"><button type="button" class="small btn secondary" id="titleLookup">Kitap adıyla ara</button><div id="lookup-results" aria-live="polite"></div></div><label>Yayınevi<input id="publisher" name="publisher" value="{{book.publisher if book else ''}}"></label>
+    <div class="wide lookup-tools"><button type="button" class="small btn secondary" id="lookupButton">Kitap Ara</button><div id="lookup-results" aria-live="polite"></div></div><label>Yayınevi<input id="publisher" name="publisher" value="{{book.publisher if book else ''}}"></label>
     <label>Basım yılı<input id="publication_year" name="publication_year" value="{{book.publication_year if book else ''}}"></label>
     <label>Sayfa sayısı<input id="page_count" name="page_count" type="number" min="1" step="1" value="{{book.page_count if book else ''}}" placeholder="Örn. 512"></label>
     <label>Yerli / yabancı<select name="origin" id="origin">{% for o in ['Belirtilmemiş','Yerli','Yabancı'] %}<option {% if o==(book.origin or 'Belirtilmemiş' if book else 'Belirtilmemiş') %}selected{% endif %}>{{o}}</option>{% endfor %}</select></label>
@@ -28,7 +28,7 @@
   </div>
   
   {% if not book or copying %}<section class="copy-panel"><h3>Nüsha kaydı</h3><p class="muted">Kitap bilgileri tüm nüshalarda ortak kullanılır. Sıralı kayıtta yukarıdaki envanter ve raf numarası esas alınır.</p><div class="copy-controls"><label>Nüsha sayısı<span class="copy-step"><button type="button" class="btn secondary" id="copy-minus" aria-label="Azalt">−</button><input id="copy-count" required type="number" min="1" max="200" value="1"><button type="button" class="btn secondary" id="copy-plus" aria-label="Artır">+</button></span></label><label>Kayıt yöntemi<select id="copy-mode"><option value="serial">Sıralı kayıt</option><option value="custom">Özel kayıt</option></select></label></div><div class="copy-row copy-head"><span>Nüsha</span><span>Envanter no.</span><span>Raf numarası</span></div><div id="copy-rows"></div></section>{% endif %}
-  <div class="actions"><button type="submit" class="btn" id="save-book">Kaydet</button><a class="btn secondary" href="{{next_url}}">Vazgeç</a></div>
+  <div class="actions"><a class="btn secondary" href="{{next_url}}">Vazgeç</a><button type="submit" class="btn" id="save-book">Kaydet</button></div>
 </form>
 <script>
 (() => {

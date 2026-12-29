@@ -191,7 +191,9 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test42 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test53 timing %s %.1f ms",request.endpoint,elapsed)
+    if request.endpoint == "static" and request.args.get("v") == "53" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
+        response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
 
 @app.before_request
@@ -204,7 +206,9 @@ def access_control():
         if not user or not user.active:
             session.clear(); return redirect(url_for("login"))
         session["role"]=user.role
-        ids=[x.id for x in Library.query.all()] if user.role=="main_admin" else [x.library_id for x in UserLibrary.query.filter_by(user_id=user.id).all()]
+        from flask import g
+        g.menu_libraries = Library.query.order_by(Library.id).all() if user.role=="main_admin" else Library.query.join(UserLibrary, UserLibrary.library_id==Library.id).filter(UserLibrary.user_id==user.id).order_by(Library.id).all()
+        ids=[x.id for x in g.menu_libraries]
         session["library_ids"]=ids
         if session.get("library_id") not in ids: session["library_id"]=ids[0] if ids else None
     if endpoint in open_endpoints or endpoint.startswith("static"): return
@@ -213,10 +217,12 @@ def access_control():
 
 @app.context_processor
 def inject_globals():
+    from flask import g
+    menu = getattr(g,"menu_libraries",[])
     return {"standard_shelves": STANDARD_SHELVES, "today": date.today().isoformat(),
             "role": session.get("role"), "is_viewer": session.get("role")=="viewer",
             "is_main_admin": session.get("role")=="main_admin",
-            "current_library": Library.query.get(session.get("library_id")) if session.get("library_id") and session.get("role") != "viewer" else None, "libraries_for_menu": Library.query.filter(Library.id.in_(session.get("library_ids", []))).order_by(Library.id).all() if session.get("role")=="manager" else Library.query.order_by(Library.id).all()}
+            "current_library": next((lib for lib in menu if lib.id==session.get("library_id")),None), "libraries_for_menu": menu}
 
 @app.route("/")
 @require_admin
@@ -506,14 +512,13 @@ def loans():
     elif status=="overdue": query=query.filter(Loan.return_date.is_(None), Loan.due_date < date.today())
     today=date.today()
     base=Loan.query
-    active_count=base.filter(Loan.return_date.is_(None)).count()
-    overdue_count=base.filter(Loan.return_date.is_(None),Loan.due_date<today).count()
-    returned_count=base.filter(Loan.return_date.isnot(None)).count()
+    from sqlalchemy import func, case
+    active_count,overdue_count,returned_count = base.with_entities(func.count(case((Loan.return_date.is_(None),1))),func.count(case(((Loan.return_date.is_(None)) & (Loan.due_date<today),1))),func.count(case((Loan.return_date.isnot(None),1)))).one()
     if q:
         # Turkish-normalized matching across all pages; only load full rows for selected page.
         matches=[r.id for r in query.enable_eagerloads(False).with_entities(Loan.id,Loan.full_name,Loan.rank,Book.title,Book.author,Book.isbn,Book.inventory_no).all() if matches_search(q,*r[1:])]
         query=query.filter(Loan.id.in_(matches))
-    count=query.count(); pages=max(1,(count+19)//20)
+    count=({"active":active_count,"overdue":overdue_count,"returned":returned_count,"all":active_count+returned_count}[status] if not q else query.count()); pages=max(1,(count+19)//20)
     page=max(1,min(pages,request.args.get('page',1,type=int)))
     results=query.order_by(Loan.loan_date.desc(),Loan.id.desc()).offset((page-1)*20).limit(20).all()
     return render_template('loans.html',loans=results,q=q,status=status,next_url=request.full_path,today=today,active_count=active_count,overdue_count=overdue_count,returned_count=returned_count,page=page,pages=pages,count=count)
@@ -758,7 +763,8 @@ def title_candidates(title,author,diagnostics=None):
     t=norm(title); a=norm(standardize.clean('author',author))
     def matches(d):
         return (' '+t+' ') in (' '+norm(d.get('title'))+' ') and (not a or set(a.split()).issubset(norm(standardize.clean('author',d.get('author'))).split()))
-    result=[local_candidate(b) for b in Book.query.filter_by(library_id=current_library_id()).all() if matches({'title':b.title,'author':b.author})]
+    local_ids=[r.id for r in Book.query.with_entities(Book.id,Book.title,Book.author).filter_by(library_id=current_library_id()).all() if matches({"title":r.title,"author":r.author})]
+    result=[local_candidate(b) for b in Book.query.filter(Book.id.in_(local_ids)).all()] if local_ids else []
     def query(source):
         found=[]; errors=[]
         variants=list(dict.fromkeys([title,normalize_search(title)]))
@@ -776,20 +782,24 @@ def title_candidates(title,author,diagnostics=None):
                             cover=ed.get('cover_i') or (v.get('cover_i') if not ed or str(ed.get('key','')).split('/')[-1]==v.get('cover_edition_key') else None)
                             ids=ed.get('isbn') or []; pubs=ed.get('publisher') or []
                             year=re.search(r'\b[12]\d{3}\b',str(ed.get('publish_date','')))
-                            found.append(dict(title=ed.get('title') or v.get('title',''),author=', '.join(v.get('author_name',[])),isbn=ids[0] if len(ids)==1 else '',publisher=pubs if isinstance(pubs,str) else ', '.join(pubs),publication_year=year.group() if year else '',page_count=ed.get('number_of_pages') or '',cover_url=f'https://covers.openlibrary.org/b/id/{cover}-M.jpg' if cover else '',sources=[source],found=True))
+                            found.append(dict(title=ed.get('title') or v.get('title',''),author=', '.join(v.get('author_name',[])),isbn=next((x for x in ids if len(metadata.isbn_norm(x))==13),'') or (ids[0] if ids else ''),publisher=pubs if isinstance(pubs,str) else ', '.join(pubs),publication_year=year.group() if year else '',page_count=ed.get('number_of_pages') or '',cover_url=f'https://covers.openlibrary.org/b/id/{cover}-M.jpg' if cover else '',sources=[source],found=True))
                 if any(matches(d) for d in found): break
             except (requests.RequestException,ValueError) as exc: errors.append(str(exc)[:120])
         return [d for d in found if matches(d)], ('erişim hatası: '+errors[-1] if errors else 'Sorgulandı')
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        retail_report={}
+        retail_future=pool.submit(metadata.title_retail_candidates,title,author,retail_report)
         sources=['Google Books','Open Library (eser)']
         for source,(items,status) in zip(sources,pool.map(query,sources)):
             result.extend(items); diagnostics[source]=status
-    for d in metadata.title_retail_candidates(title,author,diagnostics):
+        retail_rows=retail_future.result()
+        diagnostics.update(retail_report)
+    for d in retail_rows:
         if matches(d): result.append(dict(d,sources=['Kitapyurdu'],found=True))
     for d in result:
         for k in ('title','author','publisher','genre'):
             if d.get(k): d[k]=standardize.clean(k,d[k])
-        if d.get('author') and re.search(r'yayınları|yayinevi|yayınevi|publishing|publisher',d['author'],re.I):
+        if d.get('author') and re.search(r'yayinlari|yayinevi|publishing|publisher',norm(d['author'])):
             if not d.get('publisher'): d['publisher']=d['author']
             d['author']=''
     result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t, d.get('language','') not in ('tr','tur',''), bool(re.search(r'e[- ]?kitap|ebook',str(d.get('publisher','')),re.I)),-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
@@ -801,6 +811,10 @@ def title_candidates(title,author,diagnostics=None):
         elif d.get('isbn'):
             for field in ('publisher','publication_year','page_count','cover_url','notes','genre'):
                 if not unique[key].get(field) and d.get(field): unique[key][field]=d[field]
+    # ISBN cover fallback is verified by the browser; never borrow a different edition's cover.
+    for d in unique.values():
+        if d.get('isbn') and not d.get('cover_url'):
+            d['cover_fallback']='https://covers.openlibrary.org/b/isbn/'+metadata.isbn_norm(d['isbn'])+'-M.jpg?default=false'
     return [{**d,**{k:standardize.clean(k,d[k]) for k in ('title','author','publisher','genre') if d.get(k)}} for d in list(unique.values())[:30]]
 
 @app.route("/isbn/<isbn>")

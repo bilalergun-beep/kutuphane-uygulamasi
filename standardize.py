@@ -10,6 +10,8 @@ TITLE_ALIASES[key("Hendeklerdeki Ihanet")]= "Hendeklerdeki İhanet"
 TR_WORDS={key(w):w for w in ("İhanet","İstanbul","İnsan","İnkılap","İnanç","İlim","İletişim","İktisat","İstiklal","İstihbarat","Yayınları","Türkiye","Türkçe","Öğretim","Çocuk","Şehir","Günlük","Kültür")}
 TR_WORDS.update({key(w):w for w in ("Alışkanlıklar","Küçük","Değişiklikler","Sonuçlar","Çıkartmalı","Parıltılı","Kızı")})
 TITLE_ALIASES[key("Atomik Aliskanliklar - Kücük Degis iklikler Büyük Sonuclar") ]="Atomik Alışkanlıklar - Küçük Değişiklikler Büyük Sonuçlar"
+TITLE_ALIASES[key("Atomik Aliskanliklar - Kücük Degisiklikler Büyük Sonuclar") ]="Atomik Alışkanlıklar - Küçük Değişiklikler Büyük Sonuçlar"
+TITLE_ALIASES[key("Atomik Aliskanliklar - Kücük Degis ikler Büyük Sonuclar") ]="Atomik Alışkanlıklar - Küçük Değişiklikler Büyük Sonuçlar"
 ALIASES[key("Collective")]="Kolektif"
 CONNECT={'ve','ile','veya','yahut','ya','da','de','ki','ama','fakat','ancak'}
 def casing(s):

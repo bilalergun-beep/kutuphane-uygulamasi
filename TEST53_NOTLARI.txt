@@ -1,0 +1,3 @@
+Test52 tabanından Test53.
+Tek Kitap Ara düğmesi; son düzenlenen arama alanına göre ISBN veya başlık/yazar; ISBN başarısızsa başlık araması. Enter kayıt yapmaz. Kitap formuna özel CSS, eşit düğmeler. ISBN kapak yedeği (kaynakta varsa), Türkçe başlık düzeltmesi, yayınevi/yazar ayrımı, ISBN13 seçimi, kaynak sorguları paralel. Yetki kontrolü korunarak kütüphane menü sorgusu tekrar kullanılmaktadır; ödünç sayımları tek sorgu; sürümlü CSS/JS önbelleği. Test53 zamanlama etiketi.
+Python sözdizimi ve JS sözdizimi kontrol edildi. Flask bağımlılığı mevcut ortamda kurulu olmadığından canlı uygulama, PostgreSQL, tarayıcı ve harici API testleri yapılmadı. Kapak bulunması ve hız artışı garanti edilmez.

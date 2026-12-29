@@ -37,6 +37,7 @@ if (scanBtn) scanBtn.addEventListener('click', async () => {
         const code = codes.find(x => /^\d{10,13}$/.test(x.rawValue));
         if (code) {
           isbnInput.value = code.rawValue;
+          isbnInput.dispatchEvent(new Event('input')); 
           statusEl.textContent = 'Barkod okundu. Şimdi ISBN bilgilerini getirebilirsin.';
           stopCamera(); return;
         }
@@ -58,8 +59,9 @@ async function applyCandidate(d){
  if(!d.local&&el('origin').value==='Belirtilmemiş'&&d.title&&d.author){try{const r=await fetch('/metadata/origin?'+new URLSearchParams({title:d.title,author:d.author,isbn:d.isbn||''}));const o=await r.json();if(el('title').value===d.title&&el('author').value===d.author&&el('origin').value==='Belirtilmemiş'&&['Yerli','Yabancı'].includes(o.origin))el('origin').value=o.origin;}catch(e){}}
 }
 if(lookup){
- const out=el('lookup-results'),titleButton=el('titleLookup'),form=lookup.closest('form');
- let pending=false;
+ const out=el('lookup-results'),form=lookup.closest('form');
+ let pending=false,lastField='';
+ for(const id of ['isbn','title','author'])el(id).addEventListener('input',()=>{lastField=id;});
  form.addEventListener('keydown',e=>{if(e.key!=='Enter'||e.isComposing||e.target.tagName!=='INPUT')return;e.preventDefault();if(pending||lookup.disabled)return;if(e.target.id==='isbn')search(false);else if(['title','author'].includes(e.target.id))search(true);});
  form.addEventListener('submit',e=>{if(e.submitter!==el('save-book')||pending||lookup.disabled)e.preventDefault();},true);
 
@@ -68,8 +70,9 @@ if(lookup){
  const isbn=isbnInput.value.trim(),title=el('title').value.trim(),author=el('author').value.trim();
  if(!isbn)byTitle=true;
  if(byTitle&&!title){out.textContent='Kitap adı giriniz.';el('title').focus();return;}
- lookup.disabled=titleButton.disabled=true;out.textContent='Aranıyor…';
- try{const r=await fetch((byTitle?'/metadata/search':'/isbn/'+encodeURIComponent(isbn))+'?'+new URLSearchParams({title,author}));if(!r.ok)throw Error('Arama bağlantı hatası. Tekrar deneyin.');const d=await r.json();
+ lookup.disabled=true;out.textContent='Aranıyor…';
+ try{let r=await fetch((byTitle?'/metadata/search':'/isbn/'+encodeURIComponent(isbn))+'?'+new URLSearchParams({title,author}));if(!r.ok)throw Error('Arama bağlantı hatası. Tekrar deneyin.');let d=await r.json();
+ if(!byTitle&&!d.found&&title){r=await fetch('/metadata/search?'+new URLSearchParams({title,author}));if(r.ok){d=await r.json();byTitle=true;}}
  if(d.found){await applyCandidate(d);out.textContent='ISBN bilgileri bulundu. Kaydetmeden önce kontrol edin.'+(d.missing?.length?' Eksik: '+d.missing.join(', '):'');}
  else if(d.candidates?.length){
  let page=0,selected=-1,busy=false;const rows=d.candidates;const originalIsbn=isbn;
@@ -77,8 +80,8 @@ if(lookup){
  const list=document.createElement('div');list.className='lookup50-list';
  for(const [offset,c] of rows.slice(page*5,page*5+5).entries()){
  const index=page*5+offset, row=document.createElement('div');row.className='lookup50-row'+(selected===index?' selected':'');
- const cover=document.createElement('div');cover.className='lookup50-cover';cover.textContent='▤';const src=c.cover_image||c.cover_url||'';
- if(src.startsWith('https://')||src.startsWith('data:image/jpeg;base64,')){const img=document.createElement('img');img.src=src;img.alt='';img.loading='lazy';img.onerror=()=>img.remove();cover.append(img);}
+ const cover=document.createElement('div');cover.className='lookup50-cover';cover.textContent='▤';const src=c.cover_image||c.cover_url||c.cover_fallback||'';
+ if(src.startsWith('https://')||src.startsWith('data:image/jpeg;base64,')){const img=document.createElement('img');img.src=src;img.alt='';img.loading='lazy';img.onerror=()=>img.remove();img.onload=()=>{if(img.naturalWidth<=1||img.naturalHeight<=1){img.remove();return;}if(!c.cover_url&&!c.cover_image)c.cover_url=src;};cover.append(img);}
  const cell=document.createElement('div');cell.className='lookup50-info';const strong=document.createElement('b');strong.textContent=c.title;cell.append(strong);for(const text of [c.author,[c.publisher,c.publication_year,c.page_count?c.page_count+' sayfa':''].filter(Boolean).join(' · '),c.isbn?'ISBN: '+c.isbn:'', (c.sources||[]).join(', ')]){if(text){const line=document.createElement('div');line.textContent=text;cell.append(line);}}
  const button=document.createElement('button');button.type='button';button.className='lookup50-select';button.textContent=selected===index?'✓ Seçildi':'Seç';button.disabled=busy;button.onclick=async()=>{if(busy)return;const different=originalIsbn&&(!c.isbn||c.isbn.replace(/[^0-9X]/gi,'')!==originalIsbn.replace(/[^0-9X]/gi,''));if(different&&!confirm('Seçilen baskının ISBN numarası farklı veya bilinmiyor. Girdiğiniz ISBN korunacak. Devam edilsin mi?'))return;busy=true;pending=true;selected=index;render();try{if(c.isbn&&['cover_url','publisher','notes','genre','page_count','publication_year'].some(k=>!c[k])){try{const r=await fetch('/metadata/complete?'+new URLSearchParams({isbn:c.isbn}));if(r.ok){const extra=await r.json();for(const k of ['cover_url','publisher','notes','genre','page_count','publication_year','origin'])if(!c[k]&&extra[k])c[k]=extra[k];c.sources=[...new Set([...(c.sources||[]),...(extra.sources||[])])];}}catch(e){}}isbnInput.value=originalIsbn||c.isbn||'';for(const k of ['author','publisher','publication_year','page_count','genre','cover_url','notes'])if(el(k))el(k).value='';await applyCandidate(c);}finally{busy=false;pending=false;render();}};
  row.append(cover,cell,button);list.append(row);}
@@ -87,8 +90,8 @@ if(lookup){
  render();}
 
  else {const errors=Object.values(d.diagnostics||{}).some(x=>/hata|HTTP|sınır|timeout|timed out|erişim|robots|connection/i.test(x));out.textContent=byTitle?(errors?'Bazı kitap kaynaklarına erişilemedi; kesin sonuç alınamadı.':'Kitap adıyla sonuç bulunamadı.'):errors?'Bazı ISBN kaynaklarına erişilemedi; kesin sonuç alınamadı. Kitap adıyla arama yapabilirsiniz.':'ISBN aramasında sonuç bulunamadı. Kitap adıyla arama yapabilirsiniz.';el('title').focus({preventScroll:true});}
- }catch(e){out.textContent='Arama tamamlanamadı: '+e.message;}finally{lookup.disabled=titleButton.disabled=false;}
- }lookup.onclick=()=>search(false);titleButton.onclick=()=>search(true);
+ }catch(e){out.textContent='Arama tamamlanamadı: '+e.message;}finally{lookup.disabled=false;}
+ }lookup.onclick=()=>search(lastField==='title'||lastField==='author');
 }
 window.addEventListener('pagehide',stopCamera);
 el('cover_url')?.addEventListener('change',()=>{el('cover_dirty').value='1';el('cover_image').value='__remove__';updateCover();});
