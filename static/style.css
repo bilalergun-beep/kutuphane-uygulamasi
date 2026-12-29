@@ -119,3 +119,27 @@
 .inventory-table tbody tr:not([data-no]){display:grid!important;grid-template-columns:minmax(0,1fr)!important;margin:0!important;padding:4px!important;border:0!important}.inventory-table tbody td[colspan],.loan-table tbody td[colspan],.personnel-table tbody td[colspan]{display:block!important;grid-column:1/-1!important;width:100%!important;text-align:center!important;padding:12px 6px!important;overflow-wrap:normal!important}
 .personnel-table th:nth-child(3),.personnel-table th:nth-child(4),.personnel-table th:nth-child(5),.personnel-table tbody td:nth-child(3),.personnel-table tbody td:nth-child(4),.personnel-table tbody td:nth-child(5){display:none!important}.personnel-table th:nth-child(6),.personnel-table tbody td:nth-child(6){display:block!important;grid-column:3}.personnel-table tbody td:nth-child(6){font-size:10px!important}.personnel-table .mobile-only{display:block!important}.page-personnel .mobile-table-sort{display:none!important}.page-personnel .stats.three{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px!important}.page-personnel .stat{min-width:0;min-height:70px!important;padding:6px!important}.page-personnel .stat span{font-size:10px!important;line-height:1.2}
 }
+
+/* Test48: compact mobile controls and consistent header alignment */
+.page-books .page-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.page-books .page-heading .add-btn{flex:none;white-space:nowrap;margin-left:auto}
+.inventory-actions #metadata-status:empty{display:none!important}
+@media(max-width:760px){
+.shell .sidebar{border-top:1px solid rgba(255,255,255,.22);padding-top:3px!important}
+.shell .sidebar nav a{min-height:32px!important;padding:3px 1px!important;font-size:12px!important;gap:1px!important;line-height:1.1!important}
+.shell .sidebar nav a:first-letter{font-size:12px!important}
+.shell .sidebar nav a span{font-size:9px!important;line-height:1.15!important}
+.page-books .filters select{height:30px!important;min-height:30px!important;font-size:12px!important;padding:3px 7px!important}
+.page-books .page-heading .add-btn{font-size:11px!important;min-height:30px!important;padding:5px 7px!important}
+.page-books .page-heading h1{min-width:0}
+.page-books .inventory-actions{margin-bottom:4px!important;row-gap:3px!important}
+.page-personnel .stats.three{margin:6px 0 10px!important}
+.page-personnel .stats.three .stat{display:grid!important;grid-template-columns:24px auto;grid-template-rows:25px auto;justify-content:center;align-items:center;column-gap:5px;row-gap:4px;min-height:66px!important;background:#fff!important;text-align:center}
+.page-personnel .stats.three .stat i{float:none!important;width:24px!important;height:24px!important;margin:0!important;font-size:15px!important;justify-self:end}
+.page-personnel .stats.three .stat b{font-size:19px!important;justify-self:start}
+.page-personnel .stats.three .stat span{grid-column:1/-1;margin:0!important;text-align:center;min-width:0;overflow-wrap:normal}
+.inventory-table thead th,.loan-table thead th,.personnel-table thead th,.inventory-table thead .sort-head,.loan-table thead .sort-head,.personnel-table thead .sort-head{background:transparent!important;box-shadow:none!important;border:0!important}
+.inventory-table tbody td:nth-child(-n+2),.loan-table tbody td:first-child,.personnel-table tbody td:first-child{display:flex!important;justify-content:center;align-items:center}
+.inventory-table tbody td[colspan],.loan-table tbody td[colspan],.personnel-table tbody td[colspan]{display:block!important}
+.inventory-table input[type=checkbox],.loan-table input[type=checkbox],.personnel-table input[type=checkbox]{margin:0!important;justify-self:center}
+}
