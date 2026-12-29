@@ -1,0 +1,1 @@
+Test50: Dinamik kütüphane başlığı; Test117 kaynaklı katalog arama uyarlaması; kapaklı kalıcı sonuçlar. Canlı API ve tarayıcı testleri yapılmadı.

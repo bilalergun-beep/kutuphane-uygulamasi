@@ -235,3 +235,40 @@ def title_retail(title,author,report):
         report[name]='Sonuç yok'
     except (requests.RequestException,ValueError,TypeError,KeyError) as exc: report[name]='erişim hatası: '+str(exc)[:150]
     return {}
+
+
+def title_retail_candidates(title,author,report):
+    # Test117: catalog cards first; optional supported search API for discovery.
+    import os
+    from urllib.parse import quote
+    name,base=SITES[0]; host=urlparse(base).hostname; rows=[]; links=[]; errors=[]
+    def product_url(raw):
+        u=urljoin(base,raw); p=urlparse(u)
+        return u if p.scheme=='https' and p.hostname==host and p.path.startswith('/kitap/') else ''
+    try:
+        soup=page(base+quote(title),host)
+        for a in soup.select('a[href]') if soup else []:
+            u=product_url(a['href']); img=a.find('img'); label=a.get_text(' ',strip=True) or a.get('title','') or (img.get('alt','') if img else '')
+            if not u or u in links or not label or norm(title) not in norm(label): continue
+            links.append(u)
+            card=a.find_parent(class_='product-cr') or a.find_parent(class_='product-list-item') or a.find_parent(class_='product')
+            if not card: continue
+            writer=card.select_one('.author,.authors,.pr_producers__author,[itemprop=author],a[href*="author_id="],a[href*="/yazar/"]')
+            pub=card.select_one('.publisher,.pr_producers__publisher,[itemprop=publisher],a[href*="publisher_id="],a[href*="/yayinevi/"]')
+            if not writer: continue
+            img=img or card.select_one('img'); cover=urljoin(u,img.get('data-src') or img.get('src','')) if img else ''
+            rows.append(dict(title=label,author=writer.get_text(' ',strip=True),publisher=pub.get_text(' ',strip=True) if pub else '',cover_url=cover if cover.startswith('https://') else '',product_url=u))
+    except Exception as e: errors.append(type(e).__name__+': '+str(e)[:120])
+    if not rows and os.getenv('SERPER_API_KEY'):
+        try:
+            r=requests.post('https://google.serper.dev/search',headers={'X-API-KEY':os.environ['SERPER_API_KEY']},json={'q':'site:kitapyurdu.com/kitap/ '+title+' '+author,'gl':'tr','hl':'tr'},timeout=6);r.raise_for_status()
+            links.extend(u for x in r.json().get('organic',[]) if (u:=product_url(x.get('link',''))))
+        except Exception as e: errors.append('Serper: '+type(e).__name__)
+    if not rows:
+        for u in list(dict.fromkeys(links))[:3]:
+            try:
+                soup=page(u,host); d=html_fields(soup) if soup else {}
+                if d.get('title') and d.get('author') and norm(title) in norm(d['title']): rows.append(dict(d,product_url=u))
+            except Exception as e: errors.append(type(e).__name__+': '+str(e)[:120]);break
+    report[name]=str(len(rows))+' sonuç'+('; erişim hatası: '+errors[-1] if errors else '')
+    return rows[:30]

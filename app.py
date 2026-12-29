@@ -737,6 +737,10 @@ def local_candidate(b):
     d.update(cover_image=b.cover_image or "",sources=["Mevcut envanter"],found=True)
     return d
 
+@app.template_filter('turkish_upper')
+def turkish_upper(value):
+    return str(value).replace('i','İ').replace('ı','I').upper()
+
 def title_candidates(title,author,diagnostics=None):
     from concurrent.futures import ThreadPoolExecutor
     diagnostics = diagnostics if diagnostics is not None else {}
@@ -751,14 +755,18 @@ def title_candidates(title,author,diagnostics=None):
         for term in variants:
             try:
                 if source=='Google Books':
-                    r=requests.get('https://www.googleapis.com/books/v1/volumes',params={'q':term+(' '+author if author else ''),'maxResults':30,'langRestrict':'tr'},timeout=(3,7)); r.raise_for_status()
+                    r=requests.get('https://www.googleapis.com/books/v1/volumes',params={'q':term+(' '+author if author else ''),'maxResults':30,**({'key':os.environ['GOOGLE_BOOKS_API_KEY']} if os.getenv('GOOGLE_BOOKS_API_KEY') else {})},timeout=(3,7)); r.raise_for_status()
                     for item in r.json().get('items',[]):
                         v=item.get('volumeInfo',{}); ids=v.get('industryIdentifiers',[])
                         found.append(dict(title=v.get('title',''),author=', '.join(v.get('authors',[])),isbn=next((x.get('identifier','') for x in ids if x.get('type')=='ISBN_13'),''),publisher=v.get('publisher',''),publication_year=str(v.get('publishedDate',''))[:4],page_count=str(v.get('pageCount') or ''),genre=', '.join(v.get('categories',[])),notes=clean_book_description(v.get('description')),cover_url=v.get('imageLinks',{}).get('thumbnail','').replace('http://','https://',1),sources=[source],found=True))
                 else:
-                    r=requests.get('https://openlibrary.org/search.json',params={'q':term+(' '+author if author else ''),'limit':30},timeout=(3,7)); r.raise_for_status()
+                    r=requests.get('https://openlibrary.org/search.json',params={'title':term,'author':author,'limit':30,'fields':'title,author_name,cover_i,cover_edition_key,editions,editions.key,editions.title,editions.isbn,editions.publisher,editions.publish_date,editions.number_of_pages,editions.cover_i'},timeout=(3,7)); r.raise_for_status()
                     for v in r.json().get('docs',[]):
-                        found.append(dict(title=v.get('title',''),author=', '.join(v.get('author_name',[])),sources=[source],found=True))
+                        for ed in v.get('editions',{}).get('docs',[]) or [{}]:
+                            cover=ed.get('cover_i') or (v.get('cover_i') if not ed or str(ed.get('key','')).split('/')[-1]==v.get('cover_edition_key') else None)
+                            ids=ed.get('isbn') or []; pubs=ed.get('publisher') or []
+                            year=re.search(r'\b[12]\d{3}\b',str(ed.get('publish_date','')))
+                            found.append(dict(title=ed.get('title') or v.get('title',''),author=', '.join(v.get('author_name',[])),isbn=ids[0] if len(ids)==1 else '',publisher=pubs if isinstance(pubs,str) else ', '.join(pubs),publication_year=year.group() if year else '',page_count=ed.get('number_of_pages') or '',cover_url=f'https://covers.openlibrary.org/b/id/{cover}-M.jpg' if cover else '',sources=[source],found=True))
                 if any(matches(d) for d in found): break
             except (requests.RequestException,ValueError) as exc: errors.append(str(exc)[:120])
         return [d for d in found if matches(d)], ('erişim hatası: '+errors[-1] if errors else 'Sorgulandı')
@@ -766,10 +774,9 @@ def title_candidates(title,author,diagnostics=None):
         sources=['Google Books','Open Library (eser)']
         for source,(items,status) in zip(sources,pool.map(query,sources)):
             result.extend(items); diagnostics[source]=status
-    if not result:
-        d=metadata.title_retail(title,author,diagnostics)
-        if d and matches(d): result.append(dict(d,sources=['Kitapyurdu'],found=True))
-    result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t,not bool(d.get('isbn')),norm(d['title'])))
+    for d in metadata.title_retail_candidates(title,author,diagnostics):
+        if matches(d): result.append(dict(d,sources=['Kitapyurdu'],found=True))
+    result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t,-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
     unique={}
     for d in result:
         key=(norm(d['title']),norm(d.get('author')),d.get('isbn') or '',d.get('publisher') or '')
