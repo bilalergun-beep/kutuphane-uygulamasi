@@ -1,0 +1,1 @@
+Kitap ekleme ve düzenleme formundan isteğe bağlı Kitapyurdu bağlantısı kaldırıldı. Envanter sorgulama kaynakları değişmedi.

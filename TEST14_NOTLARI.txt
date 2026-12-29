@@ -1,0 +1,1 @@
+Dil ve Baskı alanları kitap formu, detay ve Excel dışa aktarımından kaldırıldı. Eski veritabanı sütunları ve değerleri korunur. Dil bilgisi katalogdan gelirse içe aktarımda Yerli/Yabancı sınıflandırması için kullanılmaya devam eder.

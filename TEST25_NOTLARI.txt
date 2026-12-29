@@ -1,0 +1,1 @@
+Test25: Yerli/Yabancı varsayılanı Belirtilmemiş; çeviri/orijinal dil kanıtı; bağımsız yeniden belirleme seçeneği. Canlı kaynak testi yapılmadı.

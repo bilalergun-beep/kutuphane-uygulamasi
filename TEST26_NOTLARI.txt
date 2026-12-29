@@ -1,0 +1,1 @@
+Test26: Yerli / Yabancı bilgisi sorgulanan kitaplarda otomatik güncellenir. Eksik kayıtlar modu kapsamı korunur. Canlı kaynak testi yapılmadı.

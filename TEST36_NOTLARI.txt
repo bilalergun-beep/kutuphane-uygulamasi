@@ -1,0 +1,1 @@
+Test36: Wikidata için Open Library ISBN/yazar doğrulamalı alternatif eser adı araması. Canlı bağlantı denenmedi. Yazar önbelleği ve bağımsız çevirmen sorgusu eklenmedi.

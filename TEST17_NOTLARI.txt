@@ -1,0 +1,1 @@
+Test17: ISBN doğrulama, ad/yazar araması, doğrudan bağlantı, 429 bekleme. Canlı test yapılmadı.

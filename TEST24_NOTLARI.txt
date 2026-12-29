@@ -1,0 +1,1 @@
+BKM ISBN/ad arama, yapılandırılmış ISBN doğrulama ve kitap bazında sorgu raporu. Canlı erişim doğrulanmadı.

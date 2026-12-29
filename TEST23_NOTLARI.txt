@@ -1,0 +1,1 @@
+Numarayı oku ve kamera OCR işlevi kaldırıldı. Barkod tarama ve elle ISBN girişi korundu.

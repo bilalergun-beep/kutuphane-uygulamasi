@@ -1,0 +1,1 @@
+Test28: BKM Kitap sorgusu, kaynak seçeneği ve özel ayrıştırıcısı kaldırıldı. Kitapyurdu, Google Books ve Open Library korundu. Canlı sorgu testi yapılmadı.

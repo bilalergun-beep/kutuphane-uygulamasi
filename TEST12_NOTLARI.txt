@@ -1,0 +1,1 @@
+Standart A1–C5 raf seçimi yalnızca Öğretim Başkanlığı Kütüphanesi kitap ekleme/düzenleme ekranında. Diğerlerinde elle giriş veya boş bırakma. Arama filtrelerinde gerçek kayıtlı raflar korunur.

@@ -1,0 +1,1 @@
+Test37: Yazar araması, yazarın eserleri, Open Library work başlığı, farklı ad kontrolü ve ayrıntılı sonuçlar. Milliyetten otomatik karar verilmez.

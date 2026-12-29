@@ -1,0 +1,1 @@
+Test19: Kategori etiketi, toplu silme seçim kutusu, güncelleme düğmesi ve seçim duyarlı modern güncelleme penceresi.

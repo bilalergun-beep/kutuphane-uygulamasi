@@ -1,0 +1,1 @@
+ISBN sorgusunda Google Books ve Open Library baskı/eser açıklamaları notes alanına aktarılır. Mevcut açıklama korunur.

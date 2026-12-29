@@ -1,0 +1,1 @@
+Test15: Çok kaynaklı sorgu, ad/yazar araması ve kütüphane bazlı toplu eksik bilgi tamamlama. Perakende kaynakları robots.txt ve yapılandırılmış veri uygunluğuna bağlıdır. Canlı kaynaklar ve Flask çalışması doğrulanmadı.

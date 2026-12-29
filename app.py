@@ -1,4 +1,5 @@
-import os, io, json, unicodedata, uuid
+import os, io, json, unicodedata, uuid, base64
+from sqlalchemy.exc import IntegrityError
 import re, html
 from urllib.parse import urlparse
 from datetime import date, datetime, timedelta
@@ -56,6 +57,11 @@ class Book(db.Model):
     genre = db.Column(db.String(250), default="")
     acquisition = db.Column(db.String(30), default="Belirtilmemiş")
     cover_url = db.Column(db.String(1000), default="")
+    cover_image = db.Column(db.Text, default="")
+
+    @property
+    def display_cover(self):
+        return self.cover_image or self.cover_url
     donor = db.Column(db.String(250), default="")
     notes = db.Column(db.Text, default="")
     loans = db.relationship("Loan", backref="book", lazy=True, order_by="Loan.loan_date.desc()")
@@ -225,6 +231,13 @@ def catalog_filters(rows, library_id=None):
 def save_metadata(b):
     cover = request.form.get("cover_url", "").strip()[:1000]
     b.cover_url = cover if cover.startswith("https://") else ""
+    image = request.form.get("cover_image", "")
+    if image == "__remove__": b.cover_image = ""
+    elif image.startswith("data:image/jpeg;base64,") and len(image) < 800000:
+        try:
+            raw=base64.b64decode(image.split(",",1)[1],validate=True)
+            if raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"): b.cover_image=image
+        except ValueError: pass
     b.genre = request.form.get("genre", "").strip()[:250]
     b.acquisition = request.form.get("acquisition", "Belirtilmemiş")
     if b.acquisition not in ACQUISITIONS: b.acquisition = "Belirtilmemiş"
@@ -284,20 +297,24 @@ def new_book():
         title=request.form.get("title","").strip()
         if not title:
             flash("Kitap adı zorunludur.","error"); return redirect(url_for("new_book", next=request.form.get("next", url_for("books"))))
-        inventory_raw=request.form.get("inventory_no","").strip()
-        try: inventory_no=int(inventory_raw) if inventory_raw else next_inventory_no(current_library_id())
-        except ValueError:
-            flash("Envanter numarası pozitif bir tam sayı olmalıdır.","error"); return redirect(url_for("new_book", next=request.form.get("next", url_for("books"))))
-        if inventory_no < 1 or Book.query.filter_by(library_id=current_library_id(), inventory_no=inventory_no).first():
-            flash("Bu envanter numarası bu kütüphanede zaten kullanılıyor veya geçersiz.","error"); return redirect(url_for("new_book"))
-        b=Book(library_id=current_library_id(),inventory_no=inventory_no,title=title,author=request.form.get("author","").strip(),isbn=request.form.get("isbn","").strip(),
-          publisher=request.form.get("publisher","").strip(),publication_year=request.form.get("publication_year","").strip(),
-          page_count=request.form.get("page_count","").strip(),
-          origin=request.form.get("origin","Belirtilmemiş"),shelf=request.form.get("shelf","").strip(),
-          notes=request.form.get("notes","").strip())
-        save_metadata(b)
-        db.session.add(b); db.session.commit()
-        flash(f"Kitap kaydedildi. Envanter numarası: {b.inventory_no}","success")
+        try:
+            nums=request.form.getlist("copy_no") or [request.form.get("inventory_no") or next_inventory_no(current_library_id())]
+            shelves=request.form.getlist("copy_shelf") or [request.form.get("shelf", "")]
+            nums=[int(x) for x in nums]
+            if not 1<=len(nums)<=200 or len(nums)!=len(shelves) or min(nums)<1 or max(nums)>2147483647 or len(set(nums))!=len(nums): raise ValueError()
+            if Book.query.filter(Book.library_id==current_library_id(),Book.inventory_no.in_(nums)).first(): raise ValueError()
+        except (ValueError,TypeError):
+            flash("Envanter numaraları geçersiz, tekrar ediyor veya kullanımda. Hiçbir nüsha kaydedilmedi.","error")
+            return render_template("book_form.html",book=None, draft=request.form, copy_rows=list(zip(request.form.getlist("copy_no"),request.form.getlist("copy_shelf"))), shelves=standard_shelves_for(current_library_id()),acquisitions=ACQUISITIONS,suggested_inventory_no=next_inventory_no(current_library_id()),next_url=request.form.get("next",url_for("books"))),400
+        for number,shelf in zip(nums,shelves):
+            b=Book(library_id=current_library_id(),inventory_no=number,title=title,shelf=shelf.strip()[:40])
+            for field in ("author","isbn","publisher","publication_year","page_count","origin","notes"):
+                setattr(b,field,request.form.get(field,"").strip())
+            save_metadata(b); db.session.add(b)
+        try: db.session.commit()
+        except IntegrityError:
+            db.session.rollback(); flash("Envanter numarası çakıştı; hiçbir nüsha kaydedilmedi.","error"); return redirect(url_for("new_book"))
+        flash(f"{len(nums)} nüsha kaydedildi.","success")
         return return_to_previous("books")
     return render_template("book_form.html",book=None,shelves=standard_shelves_for(current_library_id()), acquisitions=ACQUISITIONS,suggested_inventory_no=next_inventory_no(current_library_id()),next_url=request.args.get("next", url_for("books")))
 
@@ -545,17 +562,60 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     data.update(found=bool(data.get("title") or data.get("author") or data.get("notes") or data.get("origin") or data.get("genre")),sources=list(dict.fromkeys(sources)),diagnostics=report)
     return data
 
+def local_candidate(b):
+    d={k:getattr(b,k) for k in ("title","author","isbn","publisher","publication_year","page_count","origin","genre","cover_url","notes")}
+    d.update(cover_image=b.cover_image or "",sources=["Mevcut envanter"],found=True)
+    return d
+
+def title_candidates(title,author):
+    rows=Book.query.filter_by(library_id=current_library_id()).all()
+    def norm(v): return re.sub(r"[^a-z0-9]+"," ",normalize_search(v)).strip()
+    t=norm(title); a=norm(author)
+    result=[local_candidate(b) for b in rows if t in norm(b.title) and (not a or a in norm(b.author))]
+    try:
+        q=title+(" "+author if author else "")
+        r=requests.get("https://openlibrary.org/search.json",params={"title":title,"author":author,"limit":15},timeout=(3,7)); r.raise_for_status()
+        for v in r.json().get("docs",[]):
+            result.append(dict(title=v.get("title",""),author=", ".join(v.get("author_name",[])),sources=["Open Library (eser)"],found=True))
+    except (requests.RequestException,ValueError): pass
+    try:
+        r=requests.get("https://www.googleapis.com/books/v1/volumes",params={"q":'intitle:'+title+(' inauthor:'+author if author else ''),"maxResults":15},timeout=(3,7)); r.raise_for_status()
+        for item in r.json().get("items",[]):
+            v=item.get("volumeInfo",{}); ids=v.get("industryIdentifiers",[])
+            result.append(dict(title=v.get("title",""),author=", ".join(v.get("authors",[])),isbn=next((x.get("identifier","") for x in ids if x.get("type")=="ISBN_13"),""),publisher=v.get("publisher",""),publication_year=str(v.get("publishedDate",""))[:4],page_count=str(v.get("pageCount") or ""),genre=", ".join(v.get("categories",[])),notes=clean_book_description(v.get("description")),cover_url=v.get("imageLinks",{}).get("thumbnail","").replace("http://","https://",1),sources=["Google Books"],found=True))
+    except (requests.RequestException,ValueError): pass
+    result.sort(key=lambda d:("Mevcut envanter" not in d["sources"],norm(d["title"])!=t,t not in norm(d["title"]),norm(d["title"])))
+    unique={}
+    for d in result:
+        key=(norm(d["title"]),norm(d.get("author")),d.get("isbn") or "",d.get("publisher") or "")
+        unique.setdefault(key,d)
+    return list(unique.values())[:30]
+
 @app.route("/isbn/<isbn>")
 @require_admin
 def isbn_lookup(isbn):
-    return jsonify(lookup_metadata(isbn, request.args.get("title", "")[:300], request.args.get("author", "")[:250], request.args.get("url", "")[:1000]))
+    isbn=metadata.isbn_norm(isbn)
+    for b in Book.query.filter_by(library_id=current_library_id()).all():
+        if len(isbn) in (10,13) and metadata.isbn_norm(b.isbn or "")==isbn: return jsonify(local_candidate(b))
+    d=lookup_metadata(isbn,source="all")
+    if d.get("title"): return jsonify(d)
+    title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
+    return jsonify(found=False,candidates=title_candidates(title,author) if title else [],fallback=True)
 
 @app.route("/metadata/search")
 @require_admin
 def metadata_search():
     title=request.args.get("title", "").strip()[:300]; author=request.args.get("author", "").strip()[:250]
-    if not title or not author: return jsonify(message="Kitap adı ve yazar gerekli."),400
-    return jsonify(lookup_metadata("", title, author, request.args.get("url", "")[:1000]))
+    if not title: return jsonify(message="Kitap adı gerekli."),400
+    return jsonify(candidates=title_candidates(title,author))
+
+@app.route("/metadata/origin")
+@require_admin
+def metadata_origin():
+    import wikidata_source
+    t=request.args.get("title","")[:300]; a=request.args.get("author","")[:250]
+    if not t or not a: return jsonify(origin="")
+    origin,status=wikidata_source.lookup(t,a,request.args.get("isbn","")[:30]); return jsonify(origin=origin,status=status)
 
 @app.route("/metadata/bulk", methods=["POST"])
 @require_admin
@@ -904,7 +964,7 @@ with app.app_context():
     # Yeni alanlar mevcut kayıtları değiştirmeden eklenir.
     columns = {c["name"] for c in inspect(db.engine).get_columns("book")}
     with db.engine.begin() as conn:
-        for name, definition in (("cover_url", "VARCHAR(1000) DEFAULT ''"), ("genre", "VARCHAR(250) DEFAULT ''"), ("acquisition", "VARCHAR(30) DEFAULT 'Belirtilmemiş'"), ("donor", "VARCHAR(250) DEFAULT ''")):
+        for name, definition in (("cover_url", "VARCHAR(1000) DEFAULT ''"), ("cover_image", "TEXT DEFAULT ''"), ("genre", "VARCHAR(250) DEFAULT ''"), ("acquisition", "VARCHAR(30) DEFAULT 'Belirtilmemiş'"), ("donor", "VARCHAR(250) DEFAULT ''")):
             if name not in columns: conn.execute(text(f"ALTER TABLE book ADD COLUMN {name} {definition}"))
     # Geriye uyumlu, veri silmeyen şema genişletmesi.
     inspector=inspect(db.engine)

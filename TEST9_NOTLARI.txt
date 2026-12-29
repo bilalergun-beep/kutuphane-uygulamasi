@@ -1,0 +1,1 @@
+Test9: raf ve tür filtreleri, tek raf giriş alanı, kitap detayları, temin şekli ve bağışlayan, otomatik ödünç filtresi. Mevcut DB dosyası aynen korunmuştur; yeni sütunlar ilk açılışta eklenir. Python, Jinja ve JS sözdizimi kontrol edildi. Flask-SQLAlchemy eksik olduğundan canlı test yapılmadı. ISBN servisleri canlı denenmedi.

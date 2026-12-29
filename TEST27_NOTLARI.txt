@@ -1,0 +1,1 @@
+Test27: kategori biçimi, sade sorgu bildirimi, BKM ISBN doğrulaması ve aday sınırı, çeviri kanıtı. Canlı sorgular doğrulanmadı.

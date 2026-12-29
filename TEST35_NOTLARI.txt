@@ -1,0 +1,1 @@
+Test35: Wikidata ISBN ve eser/yazar arama, özgün eser bağlantısı, ayrıntılı hata mesajları. Canlı bağlantı doğrulanmadı. Google Books/Open Library değişmedi. GitHub için app.py ve wikidata_source.py yeterli.
