@@ -221,8 +221,8 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test56 timing %s %.1f ms",request.endpoint,elapsed)
-    if request.endpoint == "static" and request.args.get("v") == "56" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
+        if request.endpoint != "static": app.logger.warning("Test57 timing %s %.1f ms",request.endpoint,elapsed)
+    if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
 
@@ -230,7 +230,7 @@ def response_timer(response):
 def access_control():
     endpoint=request.endpoint or ""
     if endpoint == "static": return
-    open_endpoints={"login", "static", "forgot", "mail_token"}
+    open_endpoints={"login", "static", "forgot", "mail_token", "change_password"}
     if request.method == "POST" and endpoint in {"login","forgot","mail_token","profile","change_password","reserve","cancel_reservation","request_action","new_loan","patrons56","patron_reset56"}:
         token=session.get("csrf")
         if not token or not hmac.compare_digest(token,request.form.get("csrf", "") or request.headers.get("X-CSRF-Token", "")): abort(400)
@@ -424,6 +424,12 @@ def personnel():
         if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date,"id":loan.id,"pbik":loan.pbik,"duty":loan.duty}
         rows[key]["history"]+=1
         if loan.return_date is None: rows[key]["active"].append(loan)
+    if current_role()=="main_admin":
+        for a in Patron.query.all():
+            if not a.full_name: continue
+            if q and normalize_search(q) not in normalize_search(" ".join([a.pbik,a.rank or "",a.full_name,a.duty or ""])): continue
+            if a.pbik not in rows: rows[a.pbik]={"rank":a.rank or "","name":a.full_name,"active":[],"history":0,"last":None,"id":None,"pbik":a.pbik,"duty":a.duty or ""}
+            else: rows[a.pbik].update(rank=a.rank or "",name=a.full_name,duty=a.duty or "")
     people=sorted(rows.values(),key=lambda x:normalize_search(x["name"]))
     count=len(people); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get('page',1,type=int)))
     return render_template("personnel.html",people=people,page_people=people[(page-1)*20:page*20],q=q,count=count,page=page,pages=pages)
@@ -1104,8 +1110,14 @@ def login():
         username=request.form.get("username", "").strip(); password=request.form.get("password", "")
         if mode == "viewer":
             patron=db.session.get(Patron,username) if username else None
+            if not patron and re.fullmatch(r'[0-9]{3,30}',username) and password == username:
+                try:
+                    patron=Patron(pbik=username,password_hash=generate_password_hash(password))
+                    db.session.add(patron); db.session.commit()
+                except Exception:
+                    db.session.rollback(); patron=db.session.get(Patron,username)
             if not patron or not check_password_hash(patron.password_hash,password):
-                flash("PİBİK veya şifre hatalı. İlk kayıt için yöneticinize başvurunuz.","error"); return render_template("login.html",mode="viewer")
+                flash("Kullanıcı kodu veya şifre hatalı.","error"); return render_template("login.html",mode="viewer")
             session.clear(); session["role"]="viewer"; session["pbik"]=username; session.permanent=bool(request.form.get("remember"))
             return redirect(url_for("viewer_catalog" if patron.full_name else "profile"))
         user=User.query.filter_by(username=username,active=True).first()

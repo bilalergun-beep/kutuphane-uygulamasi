@@ -38,13 +38,16 @@ def register(app, ns):
     @app.route('/change-password',methods=['GET','POST'])
     def change_password():
         a=account()
-        if not a: abort(403)
+        mode=request.values.get('mode','viewer')
+        if not a and request.method=='POST':
+            ident=request.form.get('username','').strip()
+            a=db.session.get(Patron,ident) if mode=='viewer' else User.query.filter_by(username=ident,active=True).first()
         if request.method=='POST':
             pw=request.form.get('new','')
-            if check_password_hash(a.password_hash,request.form.get('old','')) and len(pw)>=8 and pw==request.form.get('confirm'):
-                a.password_hash=generate_password_hash(pw); db.session.commit(); flash('Şifre değiştirildi.','success'); return redirect(url_for('profile'))
+            if a and check_password_hash(a.password_hash,request.form.get('old','')) and len(pw)>=8 and pw==request.form.get('confirm'):
+                a.password_hash=generate_password_hash(pw); db.session.commit(); flash('Şifre değiştirildi.','success'); return redirect(url_for('profile' if session.get('role') else 'login'))
             flash('Mevcut şifre veya yeni şifre hatalı (en az 8 karakter).','error')
-        return render_template('password56.html',reset=False)
+        return render_template('password56.html',reset=False,mode=mode,anonymous=not session.get('role'))
     @app.route('/forgot',methods=['GET','POST'])
     def forgot():
         if request.method=='POST':
@@ -82,9 +85,20 @@ def register(app, ns):
     @app.post('/reservation/<int:rid>/cancel')
     def cancel_reservation(rid):
         a=patron(); lock_operations(); r=active_reservations().filter_by(id=rid,pbik=a.pbik).first_or_404(); r.state='cancelled'; db.session.commit(); return return_to_previous('my_books')
+    @app.get('/request-counts')
+    @require_admin
+    def request_counts():
+        ids=session.get('library_ids',[])
+        rows=db.session.query(Reservation.library_id,db.func.count(Reservation.id)).filter(Reservation.library_id.in_(ids),Reservation.state=='active',Reservation.expires>datetime.utcnow()).group_by(Reservation.library_id).all()
+        counts=dict(rows)
+        return {'total':sum(counts.values()),'libraries':[{'name':l.name,'count':counts[l.id],'url':url_for('requests56',library=l.id)} for l in Library.query.filter(Library.id.in_(ids)).order_by(Library.id).all() if counts.get(l.id)]},200,{'Cache-Control':'no-store'}
     @app.route('/requests')
     @require_admin
     def requests56():
+        lid=request.args.get('library',type=int)
+        if lid is not None:
+            if lid not in session.get('library_ids',[]): abort(403)
+            session['library_id']=lid
         rows=Reservation.query.filter_by(library_id=current_library_id()).order_by(Reservation.created.desc()).all(); history=request.args.get('history')=='1'; now=datetime.utcnow()
         rows=[r for r in rows if (r.state!='active' or r.expires<=now)==history]
         return render_template('requests56.html',rows=rows,now=now,history=history,patrons={r.pbik:db.session.get(Patron,r.pbik) for r in rows})
