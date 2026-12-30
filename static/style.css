@@ -244,10 +244,15 @@ body .loan-table td[colspan]{text-align:center!important}
 
 /* Test67: semantic action palette; desktop geometry unchanged. */
 @media(min-width:761px){
-body .inventory-table tbody td .inventory-person61,body .inventory-table tbody td .inventory-person61 span{font-size:calc(var(--list63-font) * 2 / 3)!important;line-height:1.35!important;font-weight:400!important}
+body .inventory-table tbody td .inventory-person61,body .inventory-table tbody td .inventory-person61 span{font-size:9px!important;line-height:1.35!important;font-weight:400!important}
 body :is(a,button).loan-btn{background:#dcebe0!important;color:#17663b!important;border-color:#b9d8c5!important;text-decoration:none!important}
-body :is(a,button):is(.return-btn,.return59){background:#e2ebfa!important;color:#20579b!important;border-color:#c4d5ed!important;text-decoration:none!important}
+body :is(a,button):is(.return-btn,.return59){background:#fff1d8!important;color:#8a5700!important;border-color:#ead7b3!important;text-decoration:none!important}
 body button.reserve58{background:#eee5f8!important;color:#694398!important;border-color:#d9c9ee!important}
 body button.cancel58{background:#fbe5e5!important;color:#a52b2b!important;border-color:#efcaca!important}
 body .inventory-row-actions .delete-btn{background:#fbe5e5!important;color:#a52b2b!important}
+}
+
+/* Test68: explicit uniform inventory detail typography; no geometry changes. */
+@media(min-width:761px){
+body .inventory-table tbody td small.inventory-person61{font-size:9px!important;line-height:1.35!important;text-align:center!important;font-weight:400!important}
 }

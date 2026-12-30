@@ -1,0 +1,1 @@
+Test67 tabanlı: Envanter personel ve iade bilgileri aynı 9px punto; İade Al düğmeleri Personelde sarısı. Masaüstü kapsamı, diğer düzenler korunur.
