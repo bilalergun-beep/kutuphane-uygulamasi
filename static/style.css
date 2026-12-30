@@ -268,3 +268,28 @@ body .request-row58{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)!importan
 body .personnel-table table{width:100%!important;min-width:0!important}body .personnel-table thead tr,body .personnel-table tbody tr{display:grid!important;grid-template-columns:25px minmax(0,1fr) minmax(0,1.25fr) minmax(0,.85fr)!important;gap:4px!important;align-items:center!important}body .personnel-table thead th,body .personnel-table tbody td:not([colspan]){display:block!important;grid-column:auto!important;min-width:0!important;padding:4px 0!important;text-align:left!important;overflow-wrap:anywhere!important}body .personnel-table thead th{align-self:start!important;font-size:10px!important;line-height:13px!important}body .personnel-table tbody td,body .personnel-table tbody td small,body .personnel-table .person-books62 div{font-size:10px!important;line-height:14px!important}body .personnel-table td:before{content:none!important;display:none!important}body .personnel-table th:first-child,body .personnel-table td:first-child,body .personnel-table th:last-child{text-align:center!important}body .personnel-table .person-status60{display:flex!important;flex-direction:column!important;gap:4px!important;align-items:stretch!important}body .personnel-table .person-status60 .pill{display:flex!important;justify-content:center!important;align-items:center!important;width:100%!important;min-height:28px!important;white-space:normal!important;text-align:center!important;font-size:9px!important;line-height:11px!important;padding:2px!important}
 body .pill.reserved66,body .row-reserved59{background:#eee7fa!important;color:#69429b!important}body .state-reserved59,body .reserve-status58{color:#69429b!important}body :is(a,button).loan-btn{background:#dcebe0!important;color:#17663b!important;border-color:#b9d8c5!important}body :is(a,button):is(.return-btn,.return59,.return-icon){background:#fff1d8!important;color:#8a5700!important;border-color:#ead7b3!important}body button.reserve58{background:#eee5f8!important;color:#694398!important;border-color:#d9c9ee!important}body button.cancel58{background:#fbe5e5!important;color:#a52b2b!important;border-color:#efcaca!important}
 }
+
+/* Test70: two outstanding desktop corrections only. */
+@media(min-width:761px){
+body .inventory-table tbody td .inventory-loaned70{font-size:14px!important;text-align:center!important}
+body .inventory-table tbody td .inventory-loaned70 > .pill.warn{font-size:1em!important}
+body .inventory-table tbody td .inventory-loaned70 > small.inventory-person61{display:block!important;font-size:0.6666666667em!important;line-height:1.35!important;font-weight:400!important;text-align:center!important}
+body .dashboard-loans60 > .dash-loan60{grid-template-columns:40px minmax(0,1fr) max-content!important}
+body .dashboard-loans60 > .dash-loan60 > div:last-child{justify-self:end!important;text-align:left!important;min-width:0!important}
+}
+
+/* Test71: mobile labels, atomic page count and personnel book layout. */
+.mobile-break71,.mobile-book71{display:none!important}
+@media(max-width:760px){
+body .mobile-break71{display:inline!important}
+body .action-label71{display:inline-block!important;white-space:nowrap!important;text-align:center!important;line-height:1.12!important}
+body .inventory-row-actions .action-label71{font-size:9px!important}
+body .page-count71{display:inline-block!important;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;font:inherit!important;color:inherit!important}
+body .personnel-table .desktop-book71{display:none!important}
+body .personnel-table .mobile-book71{display:grid!important;grid-template-columns:max-content minmax(0,1fr);gap:4px!important;align-items:start!important;margin:0 0 6px!important;font-size:10px!important;line-height:14px!important}
+body .personnel-table .mobile-book71:last-child{margin-bottom:0!important}
+body .personnel-table .mobile-book71 section{min-width:0;margin:0;padding:0}
+body .personnel-table .mobile-book71 section span{display:block!important;font-size:10px!important;line-height:14px!important;font-weight:400!important;text-align:left!important}
+body .personnel-table .mobile-book71 section span:not(:first-child){color:#7b8798!important}
+body .personnel-table thead th:nth-child(2),body .personnel-table tbody td:nth-child(2){text-align:left!important;padding-left:0!important}
+}
