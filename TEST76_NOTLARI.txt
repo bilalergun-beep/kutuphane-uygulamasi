@@ -1,0 +1,1 @@
+Test76: Geçmiş talepler düğmesi, yetki ve CSRF kontrollü tekli/toplu silme.

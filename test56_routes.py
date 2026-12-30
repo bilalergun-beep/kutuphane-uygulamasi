@@ -103,6 +103,21 @@ def register(app, ns):
         rows=Reservation.query.filter_by(library_id=current_library_id()).order_by(Reservation.created.desc()).all(); history=request.args.get('history')=='1'; now=datetime.utcnow()
         rows=[r for r in rows if (r.state!='active' or r.expires<=now)==history]
         return render_template('requests56.html',rows=rows,now=now,history=history,tr_offset58=timedelta(hours=3),books_by_id={b.id:b for b in Book.query.filter(Book.id.in_([r.book_id for r in rows])).all()},patrons={r.pbik:db.session.get(Patron,r.pbik) for r in rows})
+    @app.post('/requests/history/delete')
+    @require_admin
+    def delete_request_history():
+        lid=current_library_id()
+        if lid is None or lid not in session.get('library_ids',[]) or request.form.get('library_id',type=int)!=lid: abort(403)
+        ids=request.form.getlist('ids',type=int)
+        if not ids:
+            flash('Silinecek talep seçilmedi.','error'); return redirect(url_for('requests56',history=1))
+        lock_operations()
+        now=datetime.utcnow()
+        rows=Reservation.query.filter(Reservation.library_id==lid,Reservation.id.in_(ids),db.or_(Reservation.state!='active',Reservation.expires<=now)).all()
+        for row in rows: db.session.delete(row)
+        db.session.commit()
+        flash(f'{len(rows)} geçmiş talep silindi.','success')
+        return redirect(url_for('requests56',history=1))
     @app.post('/requests/<int:rid>')
     @require_admin
     def request_action(rid):

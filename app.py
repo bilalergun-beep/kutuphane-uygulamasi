@@ -231,7 +231,7 @@ def access_control():
     endpoint=request.endpoint or ""
     if endpoint == "static": return
     open_endpoints={"login", "static", "forgot", "mail_token", "change_password"}
-    if request.method == "POST" and endpoint in {"login","forgot","mail_token","profile","change_password","reserve","cancel_reservation","request_action","new_loan","patrons56","patron_reset56"}:
+    if request.method == "POST" and endpoint in {"login","forgot","mail_token","profile","change_password","reserve","cancel_reservation","request_action","delete_request_history","new_loan","patrons56","patron_reset56"}:
         token=session.get("csrf")
         if not token or not hmac.compare_digest(token,request.form.get("csrf", "") or request.headers.get("X-CSRF-Token", "")): abort(400)
     if session.get("role")=="viewer" and not db.session.get(Patron,session.get("pbik","")):
