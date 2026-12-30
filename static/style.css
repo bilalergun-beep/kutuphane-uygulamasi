@@ -209,3 +209,12 @@
 .personnel-table .person-status60{align-items:center!important;width:100%!important}
 .personnel-table .person-status60 .pill{box-sizing:border-box!important;width:150px!important;max-width:100%!important;min-height:26px!important;display:flex!important;align-items:center!important;justify-content:center!important;margin:0!important}
 }
+/* Test65: desktop control geometry; retain Test64 table layout. */
+.loan-book65{display:flex;align-items:center;gap:10px;margin-bottom:16px}.loan-book65 small{display:block;color:#7b8798;font-size:inherit;line-height:inherit}.loan-book65 .catalog-cover{width:40px;height:57px;flex:none}.loan-buttons65{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.loan-form65 #matches65[hidden]{display:none!important}
+@media(min-width:761px){
+:root{--control65:34px}
+.filters input:not([type=hidden]),.filters select,.catalog-sort61 select,.catalog-sort61 button,.loan-tabs a,.loan-form65 input:not([type=hidden]),.loan-form65 select{box-sizing:border-box!important;height:var(--control65)!important;min-height:var(--control65)!important;padding-block:4px!important;font-size:13px!important;line-height:20px!important}
+.loan-tabs a{display:flex!important;align-items:center!important;justify-content:center!important}.loan-tabs.primary57 a.active{background:#245fb4!important;color:white!important}.loan-tabs:not(.primary57) a.active{background:#e0eaf9!important;color:#174b92!important;border-color:#a9c4e9!important}
+.loan-form65{max-width:none!important}.loan-form65 label{font-size:13px!important;font-weight:400!important}.loan-form65 textarea{min-height:64px!important;height:64px!important;font-size:13px!important}.loan-book65{font-size:13px;line-height:19px}.loan-form65 .grid{gap:12px!important}.loan-buttons65 :is(a,button){height:34px!important;min-height:34px!important;display:inline-flex;align-items:center;justify-content:center;font-size:13px!important}
+.dash-loan60 small,.dash-loan60 small span{color:#7b8798!important}.recent-book small,.recent-book b{font-size:13px!important;line-height:19px!important;font-weight:400!important}.recent-book small{color:#7b8798!important}
+}

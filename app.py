@@ -221,7 +221,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test62 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test65 timing %s %.1f ms",request.endpoint,elapsed)
     if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
@@ -517,29 +517,56 @@ def delete_book(book_id):
         db.session.delete(b); db.session.commit(); flash("Kitap silindi.","success")
     return return_to_previous("books")
 
+@app.get('/loan/person-search')
+@require_admin
+def loan_person_search():
+    q=request.args.get('q','').strip()[:200]
+    if len(q)<2: return jsonify([])
+    rows=[dict(pbik=p.pbik,full_name=p.full_name,rank=p.rank or '',duty=p.duty or '') for p in Patron.query.all() if p.full_name and matches_search(q,p.full_name,p.pbik)]
+    seen={(r['pbik'],normalize_search(r['full_name'])) for r in rows}
+    for l in Loan.query.order_by(Loan.id.desc()).all():
+        key=(l.pbik or '',normalize_search(l.full_name))
+        if key not in seen and matches_search(q,l.full_name,l.pbik):
+            rows.append(dict(pbik=l.pbik or '',full_name=l.full_name,rank=l.rank or '',duty=l.duty or '')); seen.add(key)
+    response=jsonify(rows[:20]); response.headers['Cache-Control']='no-store'; return response
+
 @app.route("/loan/new/<int:book_id>",methods=["GET","POST"])
 @require_admin
 def new_loan(book_id):
     b=Book.query.get_or_404(book_id)
-    if b.active_loan or active_reservations().filter_by(book_id=b.id).first():
-        flash("Bu kitap ödünçte veya rezerve.","error"); return return_to_previous("books")
-    if request.method=="POST":
-        pbik=request.form.get("pbik", "").strip()
-        patron=db.session.get(Patron,pbik)
-        if not patron or not patron.full_name:
-            flash("Kayıtlı personelin PİBİK numarasını giriniz.","error")
+    if b.active_loan:
+        flash("Bu Kitap Ödünçte.","error"); return redirect(url_for('books'))
+    reservation=active_reservations().filter_by(book_id=b.id,library_id=b.library_id).first()
+    if reservation:
+        if request.method=='GET':
+            return render_template('loan_reserved65.html',book=b,patron=db.session.get(Patron,reservation.pbik))
+        lock_operations()
+        reservation=active_reservations().filter_by(book_id=b.id,library_id=b.library_id).first()
+        patron=db.session.get(Patron,reservation.pbik) if reservation else None
+        if not patron or Loan.query.filter_by(book_id=b.id,return_date=None).first() or loan_count(patron.pbik)>=3:
+            db.session.rollback(); flash('Kitap Uygun Değil veya Ödünç Hakkı Dolu.','error'); return redirect(url_for('books'))
+        db.session.add(Loan(book_id=b.id,library_id=b.library_id,pbik=patron.pbik,rank=patron.rank or '',full_name=patron.full_name,duty=patron.duty or '',loan_date=date.today(),due_date=date.today()+timedelta(days=15)))
+        reservation.state='fulfilled'; db.session.commit(); flash('Ödünç Verme Kaydedildi.','success'); return redirect(url_for('loans'))
+    if request.method=='POST':
+        name=request.form.get('full_name','').strip()[:200]; pbik=request.form.get('pbik','').strip()[:80]; rank=request.form.get('rank','').strip()[:100]; duty=request.form.get('duty','').strip()[:200]
+        patron=db.session.get(Patron,pbik) if pbik else None
+        try:
+            start=date.fromisoformat(request.form.get('loan_date','')); due=date.fromisoformat(request.form['due_date']) if request.form.get('due_date') else None
+            if due and due<start: raise ValueError()
+        except ValueError:
+            start=None
+        if not name or not start or (patron and patron.full_name and normalize_search(patron.full_name)!=normalize_search(name)):
+            flash('Ad Soyad ve Tarih Bilgilerini Kontrol Ediniz.','error')
         else:
             lock_operations()
-            if active_reservations().filter_by(book_id=b.id).first() or Loan.query.filter_by(book_id=b.id,return_date=None).first() or loan_count(pbik)>=3:
-                db.session.rollback(); flash("Kitap uygun değil veya ödünç hakkı dolu.","error")
+            active=Loan.query.execution_options(all_libraries=True).filter_by(return_date=None)
+            count=loan_count(pbik) if pbik else sum(normalize_search(x.full_name)==normalize_search(name) for x in active.all())
+            if active_reservations().filter_by(book_id=b.id).first() or Loan.query.filter_by(book_id=b.id,return_date=None).first() or count>=3:
+                db.session.rollback(); flash('Kitap Uygun Değil veya Ödünç Hakkı Dolu.','error')
             else:
-                due=request.form.get("due_date") or None
-                loan=Loan(book_id=b.id,library_id=b.library_id,pbik=pbik,rank=patron.rank or "",full_name=patron.full_name,duty=patron.duty,loan_date=date.fromisoformat(request.form["loan_date"]),due_date=date.fromisoformat(due) if due else None,note=request.form.get("note", ""))
-                db.session.add(loan); db.session.commit(); flash("Ödünç verme kaydedildi.","success"); return return_to_previous("books")
-    default_due_date = (date.today() + timedelta(days=15)).isoformat()
-    due_date_value = request.form.get("due_date") or default_due_date
-    return render_template("loan_form.html",book=b,next_url=request.args.get("next", url_for("books")),
-        today=date.today().isoformat(), due_date_value=due_date_value)
+                db.session.add(Loan(book_id=b.id,library_id=b.library_id,pbik=pbik,rank=rank,full_name=name,duty=duty,loan_date=start,due_date=due,note=request.form.get('note','')))
+                db.session.commit(); flash('Ödünç Verme Kaydedildi.','success'); return return_to_previous('books')
+    return render_template('loan_form.html',book=b,next_url=request.values.get('next',url_for('books')),today=date.today().isoformat(),due_date_value=(date.today()+timedelta(days=15)).isoformat())
 
 @app.route("/loan/<int:loan_id>/return",methods=["POST"])
 @require_admin
