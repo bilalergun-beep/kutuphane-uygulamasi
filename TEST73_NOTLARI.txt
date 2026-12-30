@@ -1,0 +1,1 @@
+Mobil kurum başlığı: yönetici üç satır, genel kullanıcı iki satır. Başlık puntoları mevcut genişliğe orantılı. Diğer Test72 düzenleri korunmuştur.
