@@ -1,4 +1,4 @@
-import os, io, json, unicodedata, uuid, base64
+import os, io, json, unicodedata, uuid, base64, secrets, hashlib, hmac
 from sqlalchemy.exc import IntegrityError
 import re, html
 from urllib.parse import urlparse
@@ -93,6 +93,7 @@ class Loan(db.Model):
     due_date = db.Column(db.Date, nullable=True)
     return_date = db.Column(db.Date, nullable=True)
     note = db.Column(db.Text, default="")
+    duty = db.Column(db.String(200), default="")
 
 class Library(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -105,6 +106,35 @@ class User(db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="manager")
     active = db.Column(db.Boolean, nullable=False, default=True)
+    email=db.Column(db.String(254),default="")
+    verified=db.Column(db.Boolean,default=False)
+
+class Patron(db.Model):
+    pbik=db.Column(db.String(80),primary_key=True)
+    password_hash=db.Column(db.String(255),nullable=False)
+    full_name=db.Column(db.String(200),default="")
+    rank=db.Column(db.String(100),default="")
+    duty=db.Column(db.String(200),default="")
+    email=db.Column(db.String(254),default="")
+    verified=db.Column(db.Boolean,default=False)
+
+class Reservation(db.Model):
+    id=db.Column(db.Integer,primary_key=True)
+    book_id=db.Column(db.Integer,index=True,nullable=False)
+    library_id=db.Column(db.Integer,index=True,nullable=False)
+    pbik=db.Column(db.String(80),index=True,nullable=False)
+    title=db.Column(db.String(300),default="")
+    created=db.Column(db.DateTime,default=datetime.utcnow)
+    expires=db.Column(db.DateTime,nullable=False)
+    state=db.Column(db.String(20),default="active")
+
+class MailToken(db.Model):
+    digest=db.Column(db.String(64),primary_key=True)
+    kind=db.Column(db.String(20),nullable=False)
+    account=db.Column(db.String(80),nullable=False)
+    mode=db.Column(db.String(10),nullable=False)
+    email=db.Column(db.String(254),nullable=False)
+    expires=db.Column(db.DateTime,nullable=False)
 
 class ImportBatch(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -173,7 +203,7 @@ def _scope_library(execute_state):
     # Uygulama ilk açılırken request/session bağlamı bulunmaz; kapsam filtresi
     # yalnızca gerçek HTTP isteklerinde uygulanmalıdır.
     if not has_request_context(): return
-    if not execute_state.is_select or session.get("role") == "viewer": return
+    if not execute_state.is_select or session.get("role") == "viewer" or execute_state.execution_options.get("all_libraries"): return
     lid = session.get("library_id")
     if not lid: return
     execute_state.statement = execute_state.statement.options(
@@ -191,8 +221,8 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test54 timing %s %.1f ms",request.endpoint,elapsed)
-    if request.endpoint == "static" and request.args.get("v") == "54" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
+        if request.endpoint != "static": app.logger.warning("Test56 timing %s %.1f ms",request.endpoint,elapsed)
+    if request.endpoint == "static" and request.args.get("v") == "56" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
 
@@ -200,7 +230,12 @@ def response_timer(response):
 def access_control():
     endpoint=request.endpoint or ""
     if endpoint == "static": return
-    open_endpoints={"login", "static", "viewer_catalog"}
+    open_endpoints={"login", "static", "forgot", "mail_token"}
+    if request.method == "POST" and endpoint in {"login","forgot","mail_token","profile","change_password","reserve","cancel_reservation","request_action","new_loan","patrons56","patron_reset56"}:
+        token=session.get("csrf")
+        if not token or not hmac.compare_digest(token,request.form.get("csrf", "") or request.headers.get("X-CSRF-Token", "")): abort(400)
+    if session.get("role")=="viewer" and not db.session.get(Patron,session.get("pbik","")):
+        session.clear()
     if session.get("user_id"):
         user=db.session.get(User,session["user_id"])
         if not user or not user.active:
@@ -213,13 +248,13 @@ def access_control():
         if session.get("library_id") not in ids: session["library_id"]=ids[0] if ids else None
     if endpoint in open_endpoints or endpoint.startswith("static"): return
     if not session.get("user_id") and session.get("role") != "viewer": return redirect(url_for("login"))
-    if session.get("role") == "viewer" and endpoint not in {"viewer_catalog", "book_detail", "book_cover", "logout"}: return redirect(url_for("viewer_catalog"))
+    if session.get("role") == "viewer" and endpoint not in {"viewer_catalog", "book_detail", "book_cover", "logout", "profile", "my_books", "reserve", "cancel_reservation", "change_password"}: return redirect(url_for("viewer_catalog"))
 
 @app.context_processor
 def inject_globals():
     from flask import g
     menu = getattr(g,"menu_libraries",[])
-    return {"standard_shelves": STANDARD_SHELVES, "today": date.today().isoformat(),
+    return {"csrf": session.setdefault("csrf",secrets.token_hex(24)), "standard_shelves": STANDARD_SHELVES, "today": date.today().isoformat(),
             "role": session.get("role"), "is_viewer": session.get("role")=="viewer",
             "is_main_admin": session.get("role")=="main_admin",
             "current_library": next((lib for lib in menu if lib.id==session.get("library_id")),None), "libraries_for_menu": menu}
@@ -361,7 +396,10 @@ def books():
     result,filters=catalog_filters(rows,lid)
     if origin: result=[b for b in result if b.origin==origin]
     if q: result=[b for b in result if matches_search(q,b.title,b.author,b.isbn,b.inventory_no)]
-    if status in ('loaned','shelf'): result=[b for b in result if bool(b.loaned)==(status=='loaned')]
+    reserved_ids={r.book_id for r in active_reservations().filter_by(library_id=lid).all()}
+    if status=='loaned': result=[b for b in result if b.loaned]
+    elif status=='shelf': result=[b for b in result if not b.loaned and b.id not in reserved_ids]
+    elif status=='reserved': result=[b for b in result if b.id in reserved_ids]
     sort=request.args.get('sort','no'); direction=request.args.get('dir','asc')
     fields={'no':'inventory_no','title':'title','author':'author','isbn':'isbn','pages':'page_count','shelf':'shelf','status':'loaned'}
     if sort not in fields: sort='no'
@@ -373,7 +411,7 @@ def books():
     count=len(result); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get('page',1,type=int)))
     ids=[b.id for b in result[(page-1)*20:page*20]]
     found={b.id:b for b in base.options(selectinload(Book.loans)).filter(Book.id.in_(ids)).all()}
-    return render_template('index.html',books=[found[i] for i in ids if i in found],total=total,loaned=loaned,q=q,origin=origin,status=status,next_url=request.full_path,page=page,pages=pages,count=count,sort=sort,direction=direction,**filters)
+    return render_template('index.html',reserved_ids={r.book_id for r in active_reservations().filter_by(library_id=lid).all()},books=[found[i] for i in ids if i in found],total=total,loaned=loaned,q=q,origin=origin,status=status,next_url=request.full_path,page=page,pages=pages,count=count,sort=sort,direction=direction,**filters)
 
 @app.route("/personnel")
 @require_admin
@@ -381,9 +419,9 @@ def personnel():
     q=request.args.get("q","").strip()
     rows={}
     for loan in Loan.query.options(joinedload(Loan.book).defer(Book.cover_image)).order_by(Loan.loan_date.desc()).all():
-        key=loan.rank+"|"+loan.full_name
-        if q and q.lower() not in (loan.rank+" "+loan.full_name).lower(): continue
-        if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date,"id":loan.id}
+        key=loan.pbik or loan.rank+"|"+loan.full_name
+        if q and q.lower() not in (loan.rank+" "+loan.full_name+" "+(loan.pbik or "")+" "+(loan.duty or "")).lower(): continue
+        if key not in rows: rows[key]={"rank":loan.rank,"name":loan.full_name,"active":[],"history":0,"last":loan.loan_date,"id":loan.id,"pbik":loan.pbik,"duty":loan.duty}
         rows[key]["history"]+=1
         if loan.return_date is None: rows[key]["active"].append(loan)
     people=sorted(rows.values(),key=lambda x:normalize_search(x["name"]))
@@ -460,8 +498,8 @@ def edit_book(book_id):
 @require_admin
 def delete_book(book_id):
     b=Book.query.get_or_404(book_id)
-    if b.active_loan:
-        flash("Ödünçteki kitap silinemez. Önce iade alın.","error")
+    if b.active_loan or active_reservations().filter_by(book_id=b.id).first():
+        flash("Ödünçteki veya rezerve kitap silinemez. Önce iade alın.","error")
     else:
         for loan in b.loans: db.session.delete(loan)
         db.session.delete(b); db.session.commit(); flash("Kitap silindi.","success")
@@ -471,22 +509,21 @@ def delete_book(book_id):
 @require_admin
 def new_loan(book_id):
     b=Book.query.get_or_404(book_id)
-    if b.active_loan:
-        flash("Bu kitap zaten ödünç verilmiş.","error"); return return_to_previous("books")
+    if b.active_loan or active_reservations().filter_by(book_id=b.id).first():
+        flash("Bu kitap ödünçte veya rezerve.","error"); return return_to_previous("books")
     if request.method=="POST":
-        pbik=""
-        rank=request.form.get("rank","").strip()
-        name=request.form.get("full_name","").strip()
-        if not name:
-            flash("Ad soyad zorunludur.","error")
+        pbik=request.form.get("pbik", "").strip()
+        patron=db.session.get(Patron,pbik)
+        if not patron or not patron.full_name:
+            flash("Kayıtlı personelin PİBİK numarasını giriniz.","error")
         else:
-            due=request.form.get("due_date") or None
-            loan=Loan(book_id=b.id,library_id=b.library_id,pbik="",rank=rank,full_name=name,
-                loan_date=date.fromisoformat(request.form["loan_date"]),
-                due_date=date.fromisoformat(due) if due else None,
-                note=request.form.get("note","").strip())
-            db.session.add(loan); db.session.commit()
-            flash("Ödünç verme kaydedildi.","success"); return return_to_previous("books")
+            lock_operations()
+            if active_reservations().filter_by(book_id=b.id).first() or Loan.query.filter_by(book_id=b.id,return_date=None).first() or loan_count(pbik)>=3:
+                db.session.rollback(); flash("Kitap uygun değil veya ödünç hakkı dolu.","error")
+            else:
+                due=request.form.get("due_date") or None
+                loan=Loan(book_id=b.id,library_id=b.library_id,pbik=pbik,rank=patron.rank or "",full_name=patron.full_name,duty=patron.duty,loan_date=date.fromisoformat(request.form["loan_date"]),due_date=date.fromisoformat(due) if due else None,note=request.form.get("note", ""))
+                db.session.add(loan); db.session.commit(); flash("Ödünç verme kaydedildi.","success"); return return_to_previous("books")
     default_due_date = (date.today() + timedelta(days=15)).isoformat()
     due_date_value = request.form.get("due_date") or default_due_date
     return render_template("loan_form.html",book=b,next_url=request.args.get("next", url_for("books")),
@@ -517,7 +554,7 @@ def loans():
     active_count,overdue_count,returned_count = base.with_entities(func.count(case((Loan.return_date.is_(None),1))),func.count(case(((Loan.return_date.is_(None)) & (Loan.due_date<today),1))),func.count(case((Loan.return_date.isnot(None),1)))).one()
     if q:
         # Turkish-normalized matching across all pages; only load full rows for selected page.
-        matches=[r.id for r in query.enable_eagerloads(False).with_entities(Loan.id,Loan.full_name,Loan.rank,Book.title,Book.author,Book.isbn,Book.inventory_no).all() if matches_search(q,*r[1:])]
+        matches=[r.id for r in query.enable_eagerloads(False).with_entities(Loan.id,Loan.full_name,Loan.rank,Loan.pbik,Loan.duty,Book.title,Book.author,Book.isbn,Book.inventory_no).all() if matches_search(q,*r[1:])]
         query=query.filter(Loan.id.in_(matches))
     count=({"active":active_count,"overdue":overdue_count,"returned":returned_count,"all":active_count+returned_count}[status] if not q else query.count()); pages=max(1,(count+19)//20)
     page=max(1,min(pages,request.args.get('page',1,type=int)))
@@ -529,6 +566,8 @@ def loans():
 def select_loan():
     q=request.args.get('q','').strip()
     rows=Book.query.options(defer(Book.cover_image)).filter(~Book.loans.any(Loan.return_date.is_(None))).order_by(Book.title).all()
+    reserved={r.book_id for r in active_reservations().filter_by(library_id=current_library_id()).all()}
+    rows=[b for b in rows if b.id not in reserved]
     if q: rows=[b for b in rows if matches_search(q,b.title,b.author,b.inventory_no)]
     return render_template('loan_select.html',books=rows[:100],q=q)
 
@@ -916,9 +955,9 @@ app.add_url_rule("/export", endpoint="export", view_func=export_excel)
 @require_admin
 def export_loans():
     wb=Workbook(); ws=wb.active; ws.title="Odunc-Iade"
-    ws.append(["İşlem No","Envanter No","Kitap Adı","Rütbe","Ad Soyad","Veriliş Tarihi","Planlanan İade","Gerçek İade","Durum"])
+    ws.append(["İşlem No","Envanter No","Kitap Adı","PİBİK","Rütbe","Ad Soyad","Görev yeri","Veriliş Tarihi","Planlanan İade","Gerçek İade","Durum"])
     for l in Loan.query.join(Book).order_by(Loan.loan_date.desc()).all():
-        ws.append([l.id,l.book.inventory_no,l.book.title,l.rank,l.full_name,l.loan_date.isoformat(),
+        ws.append([l.id,l.book.inventory_no,l.book.title,l.pbik,l.rank,l.full_name,l.duty,l.loan_date.isoformat(),
           l.due_date.isoformat() if l.due_date else "",l.return_date.isoformat() if l.return_date else "",
           "Ödünçte" if not l.return_date else "İade edildi"])
     out=io.BytesIO(); wb.save(out); out.seek(0)
@@ -1062,21 +1101,24 @@ def template_excel():
 def login():
     if request.method == "POST":
         mode=request.form.get("mode")
+        username=request.form.get("username", "").strip(); password=request.form.get("password", "")
         if mode == "viewer":
-            session.clear(); session["role"]="viewer"
-            return redirect(url_for("viewer_catalog"))
-        username=request.form.get("username","").strip(); password=request.form.get("password","")
+            patron=db.session.get(Patron,username) if username else None
+            if not patron or not check_password_hash(patron.password_hash,password):
+                flash("PİBİK veya şifre hatalı. İlk kayıt için yöneticinize başvurunuz.","error"); return render_template("login.html",mode="viewer")
+            session.clear(); session["role"]="viewer"; session["pbik"]=username; session.permanent=bool(request.form.get("remember"))
+            return redirect(url_for("viewer_catalog" if patron.full_name else "profile"))
         user=User.query.filter_by(username=username,active=True).first()
         if not user or not check_password_hash(user.password_hash,password):
-            flash("Kullanıcı adı veya parola hatalı.","error"); return render_template("login.html")
-        session.clear(); session["user_id"]=user.id; session["username"]=user.username; session["role"]=user.role
+            flash("Kullanıcı adı veya parola hatalı.","error"); return render_template("login.html",mode="admin")
+        session.clear(); session.permanent=bool(request.form.get("remember")); session["user_id"]=user.id; session["username"]=user.username; session["role"]=user.role
         if user.role == "main_admin":
             libs=Library.query.order_by(Library.id).all(); session["library_ids"]=[x.id for x in libs]
             session["library_id"]=libs[0].id if libs else None
         else:
             ids=[x.library_id for x in UserLibrary.query.filter_by(user_id=user.id).all()]
             session["library_ids"]=ids; session["library_id"]=ids[0] if ids else None
-            if not ids: session.clear(); flash("Bu kullanıcıya kütüphane yetkisi verilmemiş.","error"); return render_template("login.html")
+            if not ids: session.clear(); flash("Bu kullanıcıya kütüphane yetkisi verilmemiş.","error"); return render_template("login.html",mode="admin")
         return redirect(url_for("index"))
     return render_template("login.html")
 
@@ -1094,7 +1136,13 @@ def viewer_catalog():
     rows=query.order_by(Library.id,Book.title).all()
     rows, filters = catalog_filters(rows, tab)
     if q: rows=[b for b in rows if matches_search(q, b.title, b.author, b.isbn, b.inventory_no, b.library.name, b.shelf)]
-    return render_template("viewer.html",books=rows,q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all())
+    reservations={r.book_id:r for r in active_reservations().all()}
+    status=request.args.get("status", ""); origin=request.args.get("origin", "")
+    def state(b): return "Ödünçte" if b.active_loan else "Rezerve" if b.id in reservations else "Rafta"
+    rows=[b for b in rows if (not status or state(b)==status) and (not origin or b.origin==origin)]
+    sort=request.args.get("sort","title"); rows.sort(key=lambda b: normalize_search(getattr(b,sort,"")) if sort in ("title","author","shelf") else b.inventory_no or 0,reverse=request.args.get("direction")=="desc")
+    count=len(rows); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get("page",1,type=int)))
+    return render_template("viewer.html",books=rows[(page-1)*20:page*20],q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all(),reservations=reservations,page=page,pages=pages,count=count,status=status,origin=origin,sort=sort)
 
 @app.route("/switch-library", methods=["POST"])
 def switch_library():
@@ -1206,7 +1254,7 @@ def delete_selected(kind):
     if kind=="books":
         rows=Book.query.filter(Book.id.in_(ids)).all()
         for b in rows:
-            if b.active_loan: continue
+            if b.active_loan or active_reservations().filter_by(book_id=b.id).first(): continue
             for l in b.loans: db.session.delete(l)
             db.session.delete(b)
     elif kind in ("loans","personnel"):
@@ -1222,8 +1270,16 @@ def delete_selected(kind):
     db.session.commit(); flash("Silinebilir seçili kayıtlar silindi. Aktif ödünç kayıtları korundu.","success")
     return return_to_previous(kind)
 
+from test56_routes import register
+register(app, globals())
+
 with app.app_context():
     db.create_all()
+    for table,fields in {"loan":{"duty":"VARCHAR(200) DEFAULT ''"},"user":{"email":"VARCHAR(254) DEFAULT ''","verified":"BOOLEAN DEFAULT FALSE"}}.items():
+        existing={c["name"] for c in inspect(db.engine).get_columns(table)}
+        with db.engine.begin() as conn:
+            for name,definition in fields.items():
+                if name not in existing: conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {name} {definition}'))
     # Yeni alanlar mevcut kayıtları değiştirmeden eklenir.
     columns = {c["name"] for c in inspect(db.engine).get_columns("book")}
     with db.engine.begin() as conn:
