@@ -1,0 +1,1 @@
+Ana Sayfa ve Kitap Envanteri: Yeni Kitap Ekle düğmesi aynı metin ve CSS ölçüleri. Mobil ve masaüstü. Mevcut bağlantılar korunur.

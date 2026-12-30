@@ -103,7 +103,7 @@
 .shell .profile{flex:none;max-width:85px}.shell .profile a{font-size:9px!important;padding:3px!important;white-space:normal;text-align:center}
 .page-books .filters,.page-loans .filters,.page-personnel .filters{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px!important;margin:0 0 6px!important}
 .filters input:not([type=hidden]){grid-column:1/-1}.filters input:not([type=hidden]),.filters select{width:100%!important;min-width:0!important;max-width:none!important;height:36px!important;font-size:13px!important;margin:0!important;padding:6px 8px!important}
-.toolbar.inventory-actions .btn,.toolbar.inventory-actions .small,.page-index .page-heading .btn{font-size:11px!important;min-height:30px!important;padding:5px 6px!important;font-weight:600!important;white-space:nowrap}
+.toolbar.inventory-actions .btn,.toolbar.inventory-actions .small,.page-index .page-heading .btn,.page-books .page-heading .add-btn{font-size:11px!important;min-height:30px!important;padding:5px 6px!important;font-weight:600!important;white-space:nowrap}
 .pagination{display:flex!important;flex-wrap:wrap!important;gap:3px!important}.pagination>a,.pagination .page-arrows a{flex:0 0 25px!important;width:25px!important;min-width:25px!important;height:26px!important}.pagination .page-arrows{margin-left:auto;display:flex;gap:2px}
 .list-summary{gap:6px!important;font-size:10px!important}.list-summary b{font-weight:700}
 .inventory-table,.loan-table,.personnel-table{overflow:hidden!important}.inventory-table table,.loan-table table,.personnel-table table{width:100%!important;min-width:0!important;display:block!important}.inventory-table thead,.loan-table thead,.personnel-table thead,.inventory-table tbody,.loan-table tbody,.personnel-table tbody{display:block!important;width:100%!important}
@@ -122,7 +122,7 @@
 
 /* Test48: compact mobile controls and consistent header alignment */
 .page-books .page-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.page-books .page-heading .add-btn{flex:none;white-space:nowrap;margin-left:auto}
+.page-books .page-heading .add-btn,.page-index .page-heading .add-btn{flex:none;white-space:nowrap;margin-left:auto}
 .inventory-actions #metadata-status:empty{display:none!important}
 @media(max-width:760px){
 .shell .sidebar{border-top:1px solid rgba(255,255,255,.22);padding-top:3px!important}
@@ -130,7 +130,7 @@
 .shell .sidebar nav a:first-letter{font-size:12px!important}
 .shell .sidebar nav a span{font-size:9px!important;line-height:1.15!important}
 .page-books .filters select{height:30px!important;min-height:30px!important;font-size:12px!important;padding:3px 7px!important}
-.page-books .page-heading .add-btn{font-size:11px!important;min-height:30px!important;padding:5px 7px!important}
+
 .page-books .page-heading h1{min-width:0}
 .page-books .inventory-actions{margin-bottom:4px!important;row-gap:3px!important}
 .page-personnel .stats.three{margin:6px 0 10px!important}
