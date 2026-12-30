@@ -1,0 +1,1 @@
+Test64: Masaüstü filtre yüksekliği, envanter sütunu, pasif silme düğmesi, personel başlık hizası, talep düğmeleri ve durum etiketleri. Mobil CSS ve veri işlemleri değiştirilmedi.
