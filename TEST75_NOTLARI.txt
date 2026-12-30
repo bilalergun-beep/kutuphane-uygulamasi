@@ -1,0 +1,1 @@
+Test75: Genel kullanici mobil kurum basligi 10px, sari baslik 9px; yonetici ile ayni. Yalnizca gercek tasma halinde orantili kucultme. Masaustu ve yonetici degismedi.

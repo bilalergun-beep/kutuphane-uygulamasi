@@ -321,6 +321,13 @@ body .topbar .institution-heading b{font-size:min(9px,2.232cqw)!important}
 body.viewer-body60 .topbar.viewer56{display:flex!important;align-items:center!important;gap:6px!important;box-sizing:border-box!important;width:100%!important}
 body.viewer-body60 .topbar.viewer56 .profile{flex:0 0 70px!important;width:70px!important;min-width:70px!important}
 body.viewer-body60 .topbar.viewer56 .institution-heading{flex:1 1 0!important;width:0!important;min-width:0!important;container-type:inline-size!important;overflow:hidden!important}
-body.viewer-body60 .topbar.viewer56 .institution-heading strong{font-size:min(10px,2.48cqw)!important;white-space:nowrap!important;letter-spacing:0!important}
-body.viewer-body60 .topbar.viewer56 .institution-heading b{font-size:min(9px,2.232cqw)!important;white-space:nowrap!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading strong{font-size:10px!important;white-space:nowrap!important;letter-spacing:0!important;font-weight:700!important;color:#fff!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading b{font-size:9px!important;white-space:nowrap!important;font-weight:700!important;color:#FFD700!important}
+}
+
+/* Test75: match admin mobile heading; only shrink proportionally if actual text overflows. */
+@media(max-width:760px){
+body.viewer-body60 .topbar.viewer56 .institution-heading{padding:0!important;gap:4px!important;overflow:hidden!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading strong{font-size:calc(10px * var(--heading-fit75,1))!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading b{font-size:calc(9px * var(--heading-fit75,1))!important}
 }
