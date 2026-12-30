@@ -1,0 +1,1 @@
+Profil formu, katalog boşlukları, rezervasyon düğmeleri, üç satırlı talep bilgileri, Türkiye saati ve Personel Kullanımı altındaki kalıcı talep bildirimi. Bildirim aktif talep sayısına bağlıdır. Canlı çalışma testi yapılmadı.

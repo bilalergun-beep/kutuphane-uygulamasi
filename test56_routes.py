@@ -101,7 +101,7 @@ def register(app, ns):
             session['library_id']=lid
         rows=Reservation.query.filter_by(library_id=current_library_id()).order_by(Reservation.created.desc()).all(); history=request.args.get('history')=='1'; now=datetime.utcnow()
         rows=[r for r in rows if (r.state!='active' or r.expires<=now)==history]
-        return render_template('requests56.html',rows=rows,now=now,history=history,patrons={r.pbik:db.session.get(Patron,r.pbik) for r in rows})
+        return render_template('requests56.html',rows=rows,now=now,history=history,tr_offset58=timedelta(hours=3),books_by_id={b.id:b for b in Book.query.filter(Book.id.in_([r.book_id for r in rows])).all()},patrons={r.pbik:db.session.get(Patron,r.pbik) for r in rows})
     @app.post('/requests/<int:rid>')
     @require_admin
     def request_action(rid):
