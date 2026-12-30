@@ -221,7 +221,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test68 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test69 timing %s %.1f ms",request.endpoint,elapsed)
     if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response

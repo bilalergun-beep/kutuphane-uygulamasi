@@ -1,0 +1,1 @@
+Test68 tabanlı mobil CSS düzeltmeleri: profil, ana sayfa, envanter, ödünç listeleri, talepler ve personel. Masaüstü CSS korunur.
