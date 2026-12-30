@@ -11,7 +11,7 @@
   <div class="camera-actions hidden" id="cameraActions"><button type="button" class="btn secondary" id="stopCameraButton">Kamerayı kapat</button></div>
   <p id="scanStatus" class="muted" aria-live="polite"></p>
   <div class="grid">
-    <label>Envanter numarası *<input name="inventory_no" type="number" min="1" step="1" required value="{{book.inventory_no if book and not copying else suggested_inventory_no}}"><small>Önerilen ilk boş numara. Değiştirilebilir.</small></label>
+    <label>Envanter Numarası *<input name="inventory_no" type="number" min="1" step="1" required value="{{book.inventory_no if book and not copying else suggested_inventory_no}}"><small>Önerilen ilk boş numara. Değiştirilebilir.</small></label>
     <label>ISBN<input id="isbn" name="isbn" inputmode="numeric" value="{{book.isbn if book else ''}}"></label>
     <label>Kitap Adı *<input id="title" name="title" required value="{{book.title if book else ''}}"></label>
     <label>Yazar<input id="author" name="author" value="{{book.author if book else ''}}"></label>

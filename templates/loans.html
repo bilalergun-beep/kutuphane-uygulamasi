@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading"><h1>Ödünç İşlemleri</h1></div>
 <div class="loan-tabs primary57"><a class="{{'active' if request.endpoint=='loans' else ''}}" href="{{url_for('loans')}}">Ödünç İşlemleri</a><a class="{{'active' if request.endpoint=='requests56' and not history else ''}}" href="{{url_for('requests56')}}">Kitap Talepleri</a><a class="{{'active' if request.endpoint=='requests56' and history else ''}}" href="{{url_for('requests56',history=1)}}">Geçmiş Talepler</a></div><div class="loan-tabs">{% for key,label in [('active','Ödünçte'),('overdue','Süresi Doldu'),('returned','İade Edildi'),('all','Tümü')] %}<a class="{{'active' if status==key else ''}}" href="{{url_for('loans',status=key,q=q)}}">{{label}}</a>{% endfor %}</div>
-<form class="filters" method="get"><input type="hidden" name="status" value="{{status}}"><input name="q" value="{{q}}" placeholder="Kitap Adı, yazar veya personel ara"></form>
+<form class="filters" method="get"><input type="hidden" name="status" value="{{status}}"><input name="q" value="{{q}}" placeholder="Kitap Adı, Yazar veya Personel Ara"></form>
 
 <form id="bulk" method="post" action="{{url_for('delete_selected',kind='loans')}}"><input type="hidden" name="next" value="{{next_url}}"></form>
 <div class="toolbar inventory-actions"><button form="bulk" class="small delete-btn">Seçilenleri Sil</button><a class="btn excel-btn" href="{{url_for('export_loans')}}">▤ Excel’e Aktar</a><a class="btn add-btn" href="{{url_for('select_loan')}}">＋ Ödünç Ver</a></div>
