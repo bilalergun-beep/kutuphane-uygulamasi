@@ -293,3 +293,19 @@ body .personnel-table .mobile-book71 section span{display:block!important;font-s
 body .personnel-table .mobile-book71 section span:not(:first-child){color:#7b8798!important}
 body .personnel-table thead th:nth-child(2),body .personnel-table tbody td:nth-child(2){text-align:left!important;padding-left:0!important}
 }
+
+/* Test72: mobile-only typography and header alignment. */
+.institution-break72{display:none}
+@media(max-width:760px){
+body .topbar .institution-heading strong .institution-break72{display:block!important}
+body .topbar .institution-heading strong{white-space:normal!important;line-height:1.2!important;font-size:clamp(7px,2.05vw,10px)!important;letter-spacing:0!important}
+body .my-summary72{display:none!important}
+body .personnel-table table thead tr,body .personnel-table table tbody tr{box-sizing:border-box!important;width:100%!important;padding-inline:4px!important;column-gap:4px!important;grid-template-columns:25px minmax(0,1fr) minmax(0,1.25fr) minmax(0,.85fr)!important}
+body .personnel-table table thead tr th:nth-child(2),body .personnel-table table tbody tr td:nth-child(2){box-sizing:border-box!important;width:100%!important;max-width:none!important;margin:0!important;padding-inline:0!important;justify-self:stretch!important;text-align:left!important;text-indent:0!important;transform:none!important}
+body .personnel-table table tbody tr td:nth-child(2)>:is(span,small){display:block!important;margin-inline:0!important;padding-inline:0!important;text-align:left!important}
+body :is(.viewer-info56,.catalog-book,.request-book58,.recent-book,.dash-loan60) :is(strong,b,a:not(.catalog-cover),small),body .my-row59 .my-meta59 small{font-size:11px!important;line-height:15px!important;font-weight:400!important}
+body :is(.viewer-info56,.catalog-book,.request-book58,.recent-book,.dash-loan60) :is(strong,b,a:not(.catalog-cover)){color:#172b46!important}
+body :is(.viewer-info56,.catalog-book,.request-book58,.recent-book,.dash-loan60) small,body .my-row59 .my-meta59 small{color:#7b8798!important}
+body .my-row59 .my-meta59 .state-reserved59{color:#69429b!important}
+body .my-row59 .my-meta59 .state-mine59{color:#17663b!important}
+}
