@@ -73,7 +73,8 @@ def register(app, ns):
     @app.route('/my-books')
     def my_books():
         a=patron(); loans=Loan.query.filter_by(pbik=a.pbik,return_date=None).all(); reservations=active_reservations().filter_by(pbik=a.pbik).all()
-        return render_template('my_books56.html',loans=loans,reservations=reservations,now=datetime.utcnow())
+        books_by_id={b.id:b for b in Book.query.filter(Book.id.in_([r.book_id for r in reservations])).all()}
+        return render_template('my_books56.html',loans=loans,reservations=reservations,books_by_id=books_by_id,now=datetime.utcnow())
     @app.post('/reserve/<int:book_id>')
     def reserve(book_id):
         a=patron(); lock_operations(); b=Book.query.get_or_404(book_id)

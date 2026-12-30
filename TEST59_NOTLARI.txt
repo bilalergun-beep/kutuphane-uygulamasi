@@ -1,0 +1,1 @@
+Test59: ödünç çizelgesi hizası, İade Al düğmesi, kitap detay bağlantıları, Kitaplarım kapakları ve kullanıcıya özel katalog durumları.

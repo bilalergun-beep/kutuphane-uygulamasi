@@ -221,7 +221,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test58 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test60 timing %s %.1f ms",request.endpoint,elapsed)
     if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
@@ -257,7 +257,7 @@ def inject_globals():
     return {"csrf": session.setdefault("csrf",secrets.token_hex(24)), "standard_shelves": STANDARD_SHELVES, "today": date.today().isoformat(),
             "role": session.get("role"), "is_viewer": session.get("role")=="viewer",
             "is_main_admin": session.get("role")=="main_admin",
-            "current_library": next((lib for lib in menu if lib.id==session.get("library_id")),None), "libraries_for_menu": menu}
+            "current_library": next((lib for lib in menu if lib.id==session.get("library_id")),None), "libraries_for_menu": menu, "viewer_libraries60": Library.query.order_by(Library.id).all() if session.get("role")=="viewer" else []}
 
 @app.route("/")
 @require_admin
@@ -277,12 +277,12 @@ def index():
     recent_counts=dict(chosen)
     books_by_id={b.id:b for b in Book.query.filter(Book.id.in_(recent_counts)).all()}
     recent=[books_by_id[i] for i in recent_counts if i in books_by_id]
-    active=Loan.query.options(joinedload(Loan.book).defer(Book.cover_image)).filter(Loan.return_date.is_(None)).all()
+    active=Loan.query.options(joinedload(Loan.book).defer(Book.cover_image)).filter(Loan.return_date.is_(None)).order_by(Loan.loan_date.desc(),Loan.id.desc()).all()
     overdue=[l for l in active if l.due_date and l.due_date < date.today()]
     people={}
     for loan in active:
         people[loan.rank+"|"+loan.full_name]={"rank":loan.rank,"name":loan.full_name,"count":people.get(loan.rank+"|"+loan.full_name,{}).get("count",0)+1}
-    return render_template("dashboard.html",total=total,loaned=len(active),on_shelf=total-len(active),people_count=len(people),recent=recent,recent_counts=recent_counts,active=active[:6],overdue=len(overdue))
+    return render_template("dashboard.html",total=total,loaned=len(active),on_shelf=total-len(active),people_count=len(people),recent=recent,recent_counts=recent_counts,active=active[:10],overdue=len(overdue))
 
 ACQUISITIONS = ("Bağış", "Satın alma", "Devir", "Diğer", "Belirtilmemiş")
 def standard_shelves_for(library_id):
@@ -380,7 +380,7 @@ def book_detail(book_id):
     if current_role() not in ("viewer", "manager", "main_admin"): abort(403)
     if current_role() != "viewer" and current_library_id() not in session.get("library_ids", []): abort(403)
     b = Book.query.get_or_404(book_id)
-    return render_template("book_detail.html", b=b)
+    return render_template("book_detail.html", b=b, reservation=active_reservations().filter_by(book_id=b.id).first())
 
 app.jinja_env.filters["bookclean"] = lambda value, field: standardize.clean(field,value)
 
@@ -430,6 +430,12 @@ def personnel():
             if q and normalize_search(q) not in normalize_search(" ".join([a.pbik,a.rank or "",a.full_name,a.duty or ""])): continue
             if a.pbik not in rows: rows[a.pbik]={"rank":a.rank or "","name":a.full_name,"active":[],"history":0,"last":None,"id":None,"pbik":a.pbik,"duty":a.duty or ""}
             else: rows[a.pbik].update(rank=a.rank or "",name=a.full_name,duty=a.duty or "")
+    for r in active_reservations().filter_by(library_id=current_library_id()).all():
+        a=db.session.get(Patron,r.pbik)
+        if not a: continue
+        if q and normalize_search(q) not in normalize_search(" ".join([a.pbik,a.rank or "",a.full_name or "",a.duty or ""])): continue
+        if r.pbik not in rows: rows[r.pbik]={"rank":a.rank or "","name":a.full_name or a.pbik,"active":[],"history":0,"last":None,"id":None,"pbik":a.pbik,"duty":a.duty or ""}
+        rows[r.pbik]["requests60"]=rows[r.pbik].get("requests60",0)+1
     people=sorted(rows.values(),key=lambda x:normalize_search(x["name"]))
     count=len(people); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get('page',1,type=int)))
     return render_template("personnel.html",people=people,page_people=people[(page-1)*20:page*20],q=q,count=count,page=page,pages=pages)
