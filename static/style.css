@@ -315,3 +315,12 @@ body .topbar .institution-heading strong{font-size:min(10px,2.48cqw)!important}
 body .topbar .institution-heading span{font-size:min(8px,1.984cqw)!important}
 body .topbar .institution-heading b{font-size:min(9px,2.232cqw)!important}
 }
+
+/* Test74: viewer mobile header uses the same sizing as admin. */
+@media(max-width:760px){
+body.viewer-body60 .topbar.viewer56{display:flex!important;align-items:center!important;gap:6px!important;box-sizing:border-box!important;width:100%!important}
+body.viewer-body60 .topbar.viewer56 .profile{flex:0 0 70px!important;width:70px!important;min-width:70px!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading{flex:1 1 0!important;width:0!important;min-width:0!important;container-type:inline-size!important;overflow:hidden!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading strong{font-size:min(10px,2.48cqw)!important;white-space:nowrap!important;letter-spacing:0!important}
+body.viewer-body60 .topbar.viewer56 .institution-heading b{font-size:min(9px,2.232cqw)!important;white-space:nowrap!important}
+}

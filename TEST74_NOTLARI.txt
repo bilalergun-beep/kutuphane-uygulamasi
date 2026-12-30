@@ -1,0 +1,1 @@
+Genel kullanıcı mobil başlığı yönetici ile aynı orantılı punto; profil alanı sabit, başlık alanı kalan genişliğe göre hesaplanır.
