@@ -1,0 +1,1 @@
+Test66 tabanlı. Masaüstü işlem renkleri, envanter personel/iade bilgisi 2/3 punto, ayrı ödünç kitap seçim ekranı kaldırıldı. Mobil CSS korunmuştur.

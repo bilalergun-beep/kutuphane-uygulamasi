@@ -221,7 +221,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test66 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test67 timing %s %.1f ms",request.endpoint,elapsed)
     if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
@@ -603,12 +603,8 @@ def loans():
 @app.route('/loan/select')
 @require_admin
 def select_loan():
-    q=request.args.get('q','').strip()
-    rows=Book.query.options(defer(Book.cover_image)).filter(~Book.loans.any(Loan.return_date.is_(None))).order_by(Book.title).all()
-    reserved={r.book_id for r in active_reservations().filter_by(library_id=current_library_id()).all()}
-    rows=[b for b in rows if b.id not in reserved]
-    if q: rows=[b for b in rows if matches_search(q,b.title,b.author,b.inventory_no)]
-    return render_template('loan_select.html',books=rows[:100],q=q)
+    return redirect(url_for('books'))
+
 
 def clean_book_description(value):
     if isinstance(value, dict):
