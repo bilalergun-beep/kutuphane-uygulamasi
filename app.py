@@ -221,7 +221,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test60 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test61 timing %s %.1f ms",request.endpoint,elapsed)
     if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
@@ -1158,9 +1158,12 @@ def viewer_catalog():
     status=request.args.get("status", ""); origin=request.args.get("origin", "")
     def state(b): return "Ödünçte" if b.active_loan else "Rezerve" if b.id in reservations else "Rafta"
     rows=[b for b in rows if (not status or state(b)==status) and (not origin or b.origin==origin)]
-    sort=request.args.get("sort","title"); rows.sort(key=lambda b: normalize_search(getattr(b,sort,"")) if sort in ("title","author","shelf") else b.inventory_no or 0,reverse=request.args.get("direction")=="desc")
+    sort=request.args.get("sort") or "added_at"
+    if sort not in ("added_at","title","author","shelf","inventory_no"): sort="added_at"
+    direction=request.args.get("direction") or ("desc" if sort=="added_at" else "asc")
+    rows.sort(key=lambda b: (b.added_at or date.min,b.id) if sort=="added_at" else normalize_search(getattr(b,sort,"")) if sort in ("title","author","shelf") else b.inventory_no or 0,reverse=direction=="desc")
     count=len(rows); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get("page",1,type=int)))
-    return render_template("viewer.html",books=rows[(page-1)*20:page*20],q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all(),reservations=reservations,page=page,pages=pages,count=count,status=status,origin=origin,sort=sort)
+    return render_template("viewer.html",books=rows[(page-1)*20:page*20],q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all(),reservations=reservations,page=page,pages=pages,count=count,status=status,origin=origin,sort=sort,direction=direction)
 
 @app.route("/switch-library", methods=["POST"])
 def switch_library():
