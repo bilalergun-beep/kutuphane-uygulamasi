@@ -1,0 +1,1 @@
+Test79: Ortak arşiv ISBN/ad araması, kaynak ve seçili kütüphane nüsha sayısı, mevcut nüsha panelinde canlı toplam, genel katalogda ISBN bazlı dağılım. Şema değişikliği yok.

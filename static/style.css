@@ -346,3 +346,5 @@ body .history-head76>.history-sort77{display:block!important;min-width:0!importa
 body .history-head76>.history-sort77:focus-visible{outline:2px solid #245ba5;outline-offset:2px}
 body .history-head76>.history-sort77:nth-child(2){padding-left:48px!important}
 @media(max-width:760px){body .history-head76>.history-sort77:nth-child(2){padding-left:34px!important}}
+
+.archive-copy79{color:#147d45;font-size:.85rem;font-weight:500;overflow-wrap:anywhere}.archive-copy79[hidden]{display:none!important}.archive-total79{text-align:right;margin-top:12px}.archive-distribution79{overflow-wrap:anywhere;white-space:normal!important}

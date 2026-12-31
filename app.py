@@ -221,7 +221,7 @@ def response_timer(response):
     if hasattr(g,"started_at"):
         elapsed=(time.perf_counter()-g.started_at)*1000
         response.headers["Server-Timing"]=f"app;dur={elapsed:.1f}"
-        if request.endpoint != "static": app.logger.warning("Test72 timing %s %.1f ms",request.endpoint,elapsed)
+        if request.endpoint != "static": app.logger.warning("Test79 timing %s %.1f ms",request.endpoint,elapsed)
     if request.endpoint == "static" and request.args.get("v") == "57" and request.view_args.get("filename") in ("style.css","app.js") and response.status_code in (200,304):
         response.headers["Cache-Control"]="public, max-age=31536000, immutable"
     return response
@@ -625,14 +625,33 @@ def google_books_params(isbn):
     return params
 
 
+def isbn_key(v):
+    v=metadata.isbn_norm(v or "")
+    if len(v)==10 and v[:9].isdigit() and (v[-1].isdigit() or v[-1]=="X"):
+        if sum((10-i)*(10 if c=="X" else int(c)) for i,c in enumerate(v))%11: return v
+        stem="978"+v[:9]; return stem+str((-sum(int(c)*(1 if i%2==0 else 3) for i,c in enumerate(stem)))%10)
+    return v if len(v) in (10,13) else ""
+
 def isbn_equivalent(a,b):
-    def canonical(v):
-        v=metadata.isbn_norm(v or "")
-        if len(v)==10 and v[:9].isdigit():
-            if sum((10-i)*(10 if c=="X" else int(c)) for i,c in enumerate(v))%11: return v
-            stem="978"+v[:9]; return stem+str((-sum(int(c)*(1 if i%2==0 else 3) for i,c in enumerate(stem)))%10)
-        return v
-    return bool(a and b and canonical(a)==canonical(b))
+    return bool(isbn_key(a) and isbn_key(a)==isbn_key(b))
+
+def archive_counts(library_id):
+    from collections import Counter
+    return Counter(k for (isbn,) in Book.query.with_entities(Book.isbn).filter_by(library_id=library_id).all() if (k:=isbn_key(isbn)))
+
+def archive_candidate(isbn):
+    key=isbn_key(isbn)
+    if not key: return None
+    ids=[r.id for r in Book.query.with_entities(Book.id,Book.isbn).execution_options(all_libraries=True).all() if isbn_key(r.isbn)==key]
+    if not ids: return None
+    rows=Book.query.execution_options(all_libraries=True).filter(Book.id.in_(ids)).order_by(Book.id).all()
+    rows.sort(key=lambda b:b.library_id!=current_library_id())
+    d=local_candidate(rows[0])
+    for row in rows[1:]:
+        for k,v in local_candidate(row).items():
+            if k in SHARED_FIELDS and v and (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")): d[k]=v
+    d.update(local=True,copy_count=sum(b.library_id==current_library_id() for b in rows))
+    return d
 
 @lru_cache(maxsize=256)
 def cached_lookup(isbn,title,author,source,bucket):
@@ -640,9 +659,9 @@ def cached_lookup(isbn,title,author,source,bucket):
 
 def complete_candidate(d):
     if d.get("isbn") and missing_fields(d):
-        remote=cached_lookup(d["isbn"],d.get("title",""),d.get("author",""),"all",int(time.time()//120))
+        remote=cached_lookup(d["isbn"],"","","all",int(time.time()//120))
         for k,v in remote.items():
-            if v and (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")): d[k]=v
+            if k in SHARED_FIELDS and v and (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")): d[k]=v
         d["sources"]=list(dict.fromkeys(d.get("sources",[])+remote.get("sources",[])))
     for k in ("title","author","publisher","genre"):
         if d.get(k): d[k]=standardize.clean(k,d[k])
@@ -650,7 +669,7 @@ def complete_candidate(d):
     return d
 
 def missing_fields(d):
-    return [k for k in ("publisher","page_count","publication_year","genre","origin","notes","cover_url") if (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")) and not (k=="cover_url" and d.get("cover_image"))]
+    return [k for k in ("title","author","publisher","page_count","publication_year","genre","origin","cover_url") if (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")) and not (k=="cover_url" and d.get("cover_image"))]
 
 def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
     from concurrent.futures import ThreadPoolExecutor
@@ -824,7 +843,7 @@ def lookup_metadata(isbn, title="", author="", direct_url="", source="fast"):
 
 def local_candidate(b):
     d={k:getattr(b,k) for k in ("title","author","isbn","publisher","publication_year","page_count","origin","genre","cover_url","notes")}
-    d.update(cover_image=b.cover_image or "",sources=["Mevcut envanter"],found=True)
+    d.update(cover_image=b.cover_image or "",sources=["Kendi arşivimiz"],found=True,local=True)
     return d
 
 @app.template_filter('turkish_upper')
@@ -838,8 +857,8 @@ def title_candidates(title,author,diagnostics=None):
     t=norm(title); a=norm(standardize.clean('author',author))
     def matches(d):
         return (' '+t+' ') in (' '+norm(d.get('title'))+' ') and (not a or set(a.split()).issubset(norm(standardize.clean('author',d.get('author'))).split()))
-    local_ids=[r.id for r in Book.query.with_entities(Book.id,Book.title,Book.author).filter_by(library_id=current_library_id()).all() if matches({"title":r.title,"author":r.author})]
-    result=[local_candidate(b) for b in Book.query.filter(Book.id.in_(local_ids)).all()] if local_ids else []
+    local_ids=[r.id for r in Book.query.with_entities(Book.id,Book.title,Book.author).execution_options(all_libraries=True).all() if matches({"title":r.title,"author":r.author})]
+    result=[local_candidate(b) for b in Book.query.execution_options(all_libraries=True).filter(Book.id.in_(local_ids)).all()] if local_ids else []
     def query(source):
         found=[]; errors=[]
         variants=list(dict.fromkeys([title,normalize_search(title)]))
@@ -877,17 +896,21 @@ def title_candidates(title,author,diagnostics=None):
         if d.get('author') and re.search(r'yay[ıi]nlar[ıi]|yay[ıi]nevi|publishing|publisher',norm(d['author'])):
             if not d.get('publisher'): d['publisher']=d['author']
             d['author']=''
-    result.sort(key=lambda d:('Mevcut envanter' not in d['sources'],norm(d['title'])!=t, d.get('language','') not in ('tr','tur',''), bool(re.search(r'e[- ]?kitap|ebook',str(d.get('publisher','')),re.I)),-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
+    result.sort(key=lambda d:('Kendi arşivimiz' not in d['sources'],norm(d['title'])!=t, d.get('language','') not in ('tr','tur',''), bool(re.search(r'e[- ]?kitap|ebook',str(d.get('publisher','')),re.I)),-sum(bool(d.get(k)) for k in ('isbn','publisher','cover_url','page_count','publication_year')),norm(d['title'])))
     unique={}
     for d in result:
         key=next((k for k,v in unique.items() if isbn_equivalent(d.get('isbn'),v.get('isbn'))),None) if d.get('isbn') else None
         if key is None: key=(norm(d['title']),norm(d.get('author')),d.get('isbn') or '',d.get('publisher') or '',str(d.get('publication_year','')),str(d.get('page_count','')))
         if key not in unique: unique[key]=d
         elif d.get('isbn'):
-            for field in ('publisher','publication_year','page_count','cover_url','notes','genre'):
+            unique[key]['sources']=list(dict.fromkeys(unique[key]['sources']+d['sources']))
+            for field in ('author','publisher','publication_year','page_count','cover_url','cover_image','notes','genre','origin'):
                 if not unique[key].get(field) and d.get(field): unique[key][field]=d[field]
     # ISBN cover fallback is verified by the browser; never borrow a different edition's cover.
+    counts=archive_counts(current_library_id())
     for d in unique.values():
+        d['copy_count']=counts.get(isbn_key(d.get('isbn')),0)
+        d['missing']=missing_fields(d)
         if d.get('isbn') and not d.get('cover_url'):
             d['cover_fallback']='https://covers.openlibrary.org/b/isbn/'+metadata.isbn_norm(d['isbn'])+'-M.jpg?default=false'
     return [{**d,**{k:standardize.clean(k,d[k]) for k in ('title','author','publisher','genre') if d.get(k)}} for d in list(unique.values())[:30]]
@@ -896,13 +919,9 @@ def title_candidates(title,author,diagnostics=None):
 @require_admin
 def isbn_lookup(isbn):
     isbn=metadata.isbn_norm(isbn)
-    for b in Book.query.filter_by(library_id=current_library_id()).all():
-        if len(isbn) in (10,13) and isbn_equivalent(b.isbn,isbn):
-            d=local_candidate(b)
-            for peer in isbn_peers(b):
-                for k,v in local_candidate(peer).items():
-                    if k in SHARED_FIELDS and v and (not d.get(k) or (k=="origin" and d[k]=="Belirtilmemiş")): d[k]=v
-            return jsonify({**d,"missing":missing_fields(d),"local":True}) if request.args.get("local_only")=="1" else jsonify(complete_candidate(d))
+    d=archive_candidate(isbn)
+    if d:
+        return jsonify({**d,"missing":missing_fields(d)}) if request.args.get("local_only")=="1" else jsonify(complete_candidate(d))
     if request.args.get("local_only")=="1": return jsonify(found=False)
     d=cached_lookup(isbn,"","","all",int(time.time()//120))
     if d.get("title"): return jsonify({**d,"missing":missing_fields(d)})
@@ -923,7 +942,13 @@ def metadata_search():
 def metadata_complete():
     isbn=metadata.isbn_norm(request.args.get("isbn", ""))
     if len(isbn) not in (10,13): return jsonify({})
-    return jsonify(cached_lookup(isbn,"","","all",int(time.time()//120)))
+    d=archive_candidate(isbn)
+    return jsonify(complete_candidate(d) if d else cached_lookup(isbn,"","","all",int(time.time()//120)))
+
+@app.route("/metadata/copy-count")
+@require_admin
+def metadata_copy_count():
+    return jsonify(count=archive_counts(current_library_id()).get(isbn_key(request.args.get("isbn")),0))
 
 @app.route("/metadata/origin")
 @require_admin
@@ -1187,7 +1212,15 @@ def viewer_catalog():
     if sort=="shelf": rows.sort(key=lambda b: b.inventory_no or 0)
     rows.sort(key=lambda b: (b.added_at or date.min,b.id) if sort=="added_at" else normalize_search(getattr(b,sort,"")) if sort in ("title","author","shelf") else b.inventory_no or 0,reverse=direction=="desc")
     count=len(rows); pages=max(1,(count+19)//20); page=max(1,min(pages,request.args.get("page",1,type=int)))
-    return render_template("viewer.html",books=rows[(page-1)*20:page*20],q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all(),reservations=reservations,page=page,pages=pages,count=count,status=status,origin=origin,sort=sort,direction=direction)
+    distribution={}
+    if not tab and q:
+        keys={isbn_key(b.isbn) for b in rows[(page-1)*20:page*20]}-{''}
+        for isbn,name in db.session.query(Book.isbn,Library.name).join(Library,Book.library_id==Library.id).all():
+            key=isbn_key(isbn)
+            if key in keys:
+                counts=distribution.setdefault(key,{})
+                counts[name]=counts.get(name,0)+1
+    return render_template("viewer.html",distribution=distribution,isbn_key=isbn_key,books=rows[(page-1)*20:page*20],q=q,tab=tab,**filters,libraries=Library.query.order_by(Library.id).all(),reservations=reservations,page=page,pages=pages,count=count,status=status,origin=origin,sort=sort,direction=direction)
 
 @app.route("/switch-library", methods=["POST"])
 def switch_library():
